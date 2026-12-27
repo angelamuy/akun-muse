@@ -1,0 +1,2 @@
+# Normalisasi line-ending: repo selalu LF, checkout mengikuti OS.
+* text=auto eol=lf

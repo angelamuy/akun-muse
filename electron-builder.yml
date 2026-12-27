@@ -1,0 +1,29 @@
+appId: com.akunmuse.app
+productName: Akun Muse
+artifactName: Akun-Muse-Setup-${version}.${ext}
+directories:
+  output: dist
+  buildResources: resources
+files:
+  - out/**
+  - package.json
+  - "!src/**"
+  - "!tests/**"
+  - "!scripts/**"
+asar: true
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: resources/icon.png
+  artifactName: Akun-Muse-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Akun Muse
+  uninstallDisplayName: Akun Muse
+  deleteAppDataOnUninstall: false

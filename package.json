@@ -1,0 +1,38 @@
+{
+  "name": "akun-muse",
+  "version": "1.0.0",
+  "description": "Akun Muse — ruang kerja multi-account terisolasi untuk muse.ai (Windows 10/11)",
+  "main": "./out/main/index.js",
+  "author": "Akun Muse",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "build": "electron-vite build",
+    "build:win": "npm run typecheck && electron-vite build && electron-builder --win --x64 --config electron-builder.yml"
+  },
+  "dependencies": {
+    "lucide-react": "^1.96.0",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
