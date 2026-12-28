@@ -11,6 +11,7 @@ import {
   type Profile,
   type ProfileRuntimeStatus,
   type ProfileUpdatePatch,
+  type UiCommand,
   type WorkspaceData,
   type WorkspaceSnapshot
 } from '../shared/types'
@@ -34,13 +35,15 @@ const api: AkunMuseAPI = {
     update: (id: string, patch: ProfileUpdatePatch) =>
       ipcRenderer.invoke(IPC.profilesUpdate, id, patch) as Promise<Profile>,
     delete: (id: string) => ipcRenderer.invoke(IPC.profilesDelete, id) as Promise<void>,
-    clearCacheOnly: (id: string) => ipcRenderer.invoke(IPC.profilesClearCacheOnly, id) as Promise<void>
+    clearCacheOnly: (id: string) => ipcRenderer.invoke(IPC.profilesClearCacheOnly, id) as Promise<void>,
+    showContextMenu: (id: string) => ipcRenderer.invoke(IPC.profilesShowContextMenu, id) as Promise<void>
   },
   folders: {
     create: (name: string) => ipcRenderer.invoke(IPC.foldersCreate, name) as Promise<Folder>,
     update: (id: string, patch: FolderUpdatePatch) =>
       ipcRenderer.invoke(IPC.foldersUpdate, id, patch) as Promise<Folder>,
-    delete: (id: string) => ipcRenderer.invoke(IPC.foldersDelete, id) as Promise<void>
+    delete: (id: string) => ipcRenderer.invoke(IPC.foldersDelete, id) as Promise<void>,
+    showContextMenu: (id: string) => ipcRenderer.invoke(IPC.foldersShowContextMenu, id) as Promise<void>
   },
   view: {
     activate: (profileId: string) => ipcRenderer.invoke(IPC.viewActivate, profileId) as Promise<void>,
@@ -55,7 +58,8 @@ const api: AkunMuseAPI = {
   events: {
     onRuntimeUpdate: (cb: (payload: { profileId: string; status: ProfileRuntimeStatus }) => void) =>
       subscribe(IPC.eventRuntimeUpdate, cb),
-    onWorkspaceChanged: (cb: (data: WorkspaceData) => void) => subscribe(IPC.eventWorkspaceChanged, cb)
+    onWorkspaceChanged: (cb: (data: WorkspaceData) => void) => subscribe(IPC.eventWorkspaceChanged, cb),
+    onUiCommand: (cb: (cmd: UiCommand) => void) => subscribe(IPC.eventUiCommand, cb)
   }
 }
 

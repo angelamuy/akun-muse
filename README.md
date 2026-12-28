@@ -150,15 +150,30 @@ Ulangi langkah yang sama untuk menambah akun kedua, ketiga, dan seterusnya. Pind
 ### Struktur proyek
 
 ```text
-docs/          PRD (dokumen kebutuhan produk)
-scripts/       smoke test end-to-end (dijalankan via electron + esbuild)
+docs/                PRD (dokumen kebutuhan produk)
+resources/           aset ikon aplikasi (icon.png)
+scripts/             smoke test end-to-end (electron + esbuild)
 src/
-  shared/      types, skema Zod, konstanta (dipakai main + preload + renderer)
-  main/        proses utama Electron: store JSON, sesi partisi, WebContentsView,
-               hibernasi/LRU, IPC handler, lifecycle
-  preload/     contextBridge API window.akunMuse (contextIsolation + sandbox)
-  renderer/    React + Tailwind: Sidebar, TopControlStrip, modals, store Zustand
-tests/         unit test: store-manager, session-manager, hibernate-manager
+  shared/            types, skema Zod, konstanta, dan kebijakan URL (url-policy.ts)
+  main/              proses utama Electron:
+    index.ts         entry point, single-instance lock, lifecycle, menu app
+    store-manager.ts penyimpanan JSON atomic write + auto-recovery
+    session-manager.ts partisi sesi terisolasi, Clean UA, pembersihan cache/partisi
+    popup-manager.ts manajemen popup OAuth per profil & validasi tautan eksternal
+    view-manager.ts  pool WebContentsView, bounds sync, overlay bridge, shortcuts
+    hibernate-manager.ts timer auto-hibernate & LRU active pool cap
+    context-menu.ts  builder menu konteks native Electron (profil & folder)
+    ipc-handlers.ts  registrasi kanal IPC tervalidasi Zod
+    window-manager.ts konfigurasi BrowserWindow utama
+  preload/           contextBridge API window.akunMuse (contextIsolation + sandbox)
+  renderer/src/
+    components/      Sidebar, ProfileCard, TopControlStrip, EmptyState,
+                     SleepingState, CrashRecoveryOverlay
+      modals/        Modal, ProfileModal, FolderModal, SettingsModal, ConfirmModals
+    hooks/           useRelativeTime, useShortcuts, useViewportSync
+    store/           store Zustand (useAppStore)
+    utils/           helper urutan profil (profileOrder)
+tests/               unit test: store-manager, session-manager, hibernate-manager, url-policy
 ```
 
 ### Skrip npm
@@ -166,8 +181,10 @@ tests/         unit test: store-manager, session-manager, hibernate-manager
 | Perintah | Keterangan |
 | --- | --- |
 | `npm run dev` | Mode pengembangan (electron-vite, hot reload) |
-| `npm run typecheck` | TypeScript strict check |
+| `npm run typecheck` | TypeScript strict check (termasuk `tests/` dan `scripts/`) |
 | `npm run test` | Unit test (Vitest) |
+| `npm run check` | Jalankan `typecheck` + `test` sekaligus |
+| `npm run clean` | Hapus direktori hasil build (`out/` dan `dist/`) |
 | `npm run build` | Build produksi main/preload/renderer |
 | `npm run build:win` | Typecheck + build + installer NSIS `dist/Akun-Muse-Setup-<versi>.exe` |
 
@@ -181,11 +198,12 @@ node_modules\electron\dist\electron.exe out\smoke\smoke-main.js
 
 ### Catatan teknis
 
-- **Penyimpanan**: JSON atomic write (tulis ke file sementara → rename) — tanpa SQLite, tanpa dependensi native C++ (zero `node-gyp`). File korup otomatis dipulihkan ke `workspace-data.corrupt.<waktu>.json`.
-- **Keamanan renderer**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, CSP ketat di `index.html`.
-- **User-Agent bersih**: token `Electron/x.y.z` dan nama app dihapus sehingga muse.ai melihat UA Chrome desktop biasa.
-- **Hapus profil**: view dihancurkan → storage dibersihkan → direktori partisi dihapus (dengan retry di latar belakang untuk file yang masih dipegang Windows; sisa disapu saat aplikasi dibuka berikutnya).
-- **Single instance lock**: hanya satu jendela yang boleh berjalan agar file JSON tidak ditulis bersamaan.
+- **Penyimpanan**: JSON atomic write (tulis ke file sementara → fsync → rename) — tanpa SQLite, tanpa dependensi native C++ (zero `node-gyp`). File korup otomatis dipulihkan ke `workspace-data.corrupt.<waktu>.json`.
+- **Keamanan renderer**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, CSP ketat di `index.html`, dan validasi protokol `https:`/`http:`/`mailto:` sebelum `shell.openExternal`.
+- **User-Agent bersih & OAuth popup**: token `Electron/x.y.z` dan nama app dihapus di `app.userAgentFallback` maupun sesi partisi; popup OAuth dibuka dengan `action: 'allow'` agar `window.opener` tetap terhubung dalam sesi profil yang sama.
+- **Z-order & pintasan**: menu konteks profil/folder memakai menu native Electron (`Menu.popup()`), notifikasi toast tampil inline di bilah atas, menu aplikasi bawaan dimatikan (`Menu.setApplicationMenu(null)`), dan pintasan aplikasi juga ditangkap melalui `before-input-event` di dalam `WebContentsView`.
+- **Hapus profil**: view & popup ditutup → storage (termasuk `serviceworkers`) dibersihkan → direktori partisi dihapus (dengan retry di latar belakang untuk file yang masih dipegang Windows; sisa disapu saat aplikasi dibuka berikutnya).
+- **Single instance lock**: hanya satu jendela yang boleh berjalan agar file JSON tidak ditulis bersamaan (`app.setPath('userData', ...)` diset sebelum lock diambil).
 
 ## 📄 Lisensi
 

@@ -2,40 +2,61 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Design System: Meta AI × muse.ai Studio */
 :root {
+  color-scheme: light;
   --bg: #ffffff;
-  --sidebar: #f8fafc;
-  --card-hover: #f1f5f9;
-  --card-active: #eef2ff;
-  --border: #e2e8f0;
-  --text: #0f172a;
-  --text-muted: #64748b;
-  --accent: #6366f1;
-  --accent-soft: #e0e7ff;
+  --sidebar: #f4f6f9;
+  --surface: #ffffff;
+  --surface-subtle: #eef2f6;
+  --card-hover: #e8edf4;
+  --card-active: #e7f3ff;
+  --card-active-border: #b8daff;
+  --border: #e2e6ec;
+  --border-strong: #cfd6e0;
+  --text: #1c2b33;
+  --text-muted: #5d6c7b;
+  --accent: #0064e0;
+  --accent-hover: #0055c2;
+  --accent-soft: #e7f3ff;
+  --accent-ring: rgb(0 100 224 / 0.22);
+  --brand-gradient: linear-gradient(135deg, #0064e0 0%, #5b5bf7 52%, #9b51e0 100%);
+  --ambient-glow: radial-gradient(640px circle at 50% 24%, rgb(0 100 224 / 0.08), rgb(139 92 246 / 0.05) 45%, transparent 72%);
   --online: #10b981;
-  --sleep: #71717a;
-  --danger: #f43f5e;
+  --sleep: #64748b;
+  --danger: #e11d48;
   --input-bg: #ffffff;
-  --shadow: 0 20px 50px -12px rgb(15 23 42 / 0.25);
-  --overlay: rgb(248 250 252 / 0.72);
+  --shadow: 0 24px 56px -14px rgb(15 23 42 / 0.2), 0 4px 16px -4px rgb(15 23 42 / 0.08);
+  --shadow-sm: 0 2px 8px -2px rgb(15 23 42 / 0.08);
+  --overlay: rgb(244 246 249 / 0.72);
 }
 
 .dark {
-  --bg: #09090b;
-  --sidebar: #111113;
-  --card-hover: #18181b;
-  --card-active: #1e1b4b;
-  --border: #27272a;
-  --text: #fafafa;
-  --text-muted: #a1a1aa;
-  --accent: #6366f1;
-  --accent-soft: #312e81;
-  --online: #10b981;
-  --sleep: #71717a;
-  --danger: #f43f5e;
-  --input-bg: #0f0f12;
-  --shadow: 0 24px 60px -12px rgb(0 0 0 / 0.7);
-  --overlay: rgb(9 9 11 / 0.72);
+  color-scheme: dark;
+  --bg: #101214;
+  --sidebar: #16181c;
+  --surface: #1c1f26;
+  --surface-subtle: #20242c;
+  --card-hover: #222630;
+  --card-active: rgb(46 137 255 / 0.16);
+  --card-active-border: rgb(46 137 255 / 0.42);
+  --border: #262a34;
+  --border-strong: #353b48;
+  --text: #f1f4f9;
+  --text-muted: #94a0b2;
+  --accent: #2e89ff;
+  --accent-hover: #4999ff;
+  --accent-soft: rgb(46 137 255 / 0.18);
+  --accent-ring: rgb(46 137 255 / 0.3);
+  --brand-gradient: linear-gradient(135deg, #0073ff 0%, #6366f1 52%, #a855f7 100%);
+  --ambient-glow: radial-gradient(640px circle at 50% 24%, rgb(46 137 255 / 0.14), rgb(139 92 246 / 0.08) 45%, transparent 72%);
+  --online: #34d399;
+  --sleep: #8b95a5;
+  --danger: #fb7185;
+  --input-bg: #12141a;
+  --shadow: 0 28px 64px -12px rgb(0 0 0 / 0.72), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --shadow-sm: 0 2px 10px -2px rgb(0 0 0 / 0.45);
+  --overlay: rgb(16 18 20 / 0.76);
 }
 
 html,
@@ -61,20 +82,96 @@ textarea {
   user-select: text;
 }
 
-/* Scrollbar tipis ala Linear */
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* Scrollbar tipis & bersih */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--text-muted) 35%, transparent);
+  background: color-mix(in srgb, var(--text-muted) 30%, transparent);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--text-muted) 55%, transparent);
+  background: color-mix(in srgb, var(--text-muted) 52%, transparent);
+}
+
+/* Utility classes */
+.ambient-stage {
+  background-color: var(--bg);
+  background-image: var(--ambient-glow);
+}
+
+.profile-card {
+  background: transparent;
+  border-color: transparent;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.profile-card:hover {
+  background: var(--card-hover);
+}
+
+.profile-card-active {
+  background: var(--card-active);
+  border-color: var(--card-active-border);
+  box-shadow: var(--shadow-sm);
+}
+
+.profile-card-active:hover {
+  background: var(--card-active);
+}
+
+.focus-ring {
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.focus-ring:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.input-field {
+  background: var(--input-bg);
+  border-color: var(--border);
+  color: var(--text);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.input-field:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.btn-primary-gradient {
+  background: var(--brand-gradient);
+  color: #ffffff;
+  box-shadow: 0 6px 18px -6px rgb(0 100 224 / 0.55);
+  transition: filter 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+.btn-primary-gradient:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow: 0 8px 22px -6px rgb(0 100 224 / 0.65);
+}
+
+.btn-primary-gradient:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.btn-primary-gradient:disabled {
+  opacity: 0.5;
+  box-shadow: none;
 }
 
 @keyframes fade-in {
@@ -103,15 +200,15 @@ textarea {
     opacity: 1;
   }
   50% {
-    opacity: 0.35;
+    opacity: 0.38;
   }
 }
 
 .animate-fade-in {
-  animation: fade-in 0.15s ease-out;
+  animation: fade-in 0.16s ease-out;
 }
 .animate-pop-in {
-  animation: pop-in 0.16s ease-out;
+  animation: pop-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .animate-pulse-dot {
   animation: pulse-dot 1.6s ease-in-out infinite;

@@ -19,9 +19,11 @@ import {
   type OverlayResult,
   type Profile,
   type ProfileRuntimeStatus,
+  type UiCommand,
   type WorkspaceData,
   type WorkspaceSnapshot
 } from '../shared/types'
+import { showFolderContextMenu, showProfileContextMenu } from './context-menu'
 import type { HibernateManager } from './hibernate-manager'
 import type { SessionManager } from './session-manager'
 import type { StoreManager } from './store-manager'
@@ -53,6 +55,10 @@ function emitWorkspace(ctx: IpcContext, data: WorkspaceData): void {
   broadcast(ctx, IPC.eventWorkspaceChanged, data)
 }
 
+function emitUiCommand(ctx: IpcContext, cmd: UiCommand): void {
+  broadcast(ctx, IPC.eventUiCommand, cmd)
+}
+
 export function registerIpcHandlers(ctx: IpcContext): void {
   const { store, sessions, views, hibernate } = ctx
 
@@ -74,6 +80,31 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     const f = store.getData().folders.find((x) => x.id === id)
     if (!f) throw new Error(`Folder tidak ditemukan: ${id}`)
     return f
+  }
+
+  const activateAndPersist = async (profile: Profile): Promise<{ created: boolean }> => {
+    const { created } = views.activate(profile, { persistLastOpened: false })
+    const after = await store.update((d) => {
+      d.lastActiveProfileId = profile.id
+      const p = d.profiles.find((x) => x.id === profile.id)
+      if (p) {
+        p.lastOpenedAt = Date.now()
+        p.updatedAt = Date.now()
+      }
+    })
+    emitWorkspace(ctx, after)
+    if (created) hibernate.enforceCap()
+    return { created }
+  }
+
+  const menuDeps = {
+    store,
+    sessions,
+    views,
+    getWindow: ctx.getWindow,
+    emitWorkspace: (data: WorkspaceData) => emitWorkspace(ctx, data),
+    emitUiCommand: (cmd: UiCommand) => emitUiCommand(ctx, cmd),
+    activateProfile: activateAndPersist
   }
 
   // -------------------------------------------------------------------------
@@ -125,18 +156,8 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     emitWorkspace(ctx, next)
 
     // Profil baru langsung terbuka di panel kanan (sesuai alur kerja pengguna).
-    const { created } = views.activate(profile)
-    const afterActivate = await store.update((d) => {
-      d.lastActiveProfileId = profile.id
-      const p = d.profiles.find((x) => x.id === profile.id)
-      if (p) {
-        p.lastOpenedAt = Date.now()
-        p.updatedAt = Date.now()
-      }
-    })
-    emitWorkspace(ctx, afterActivate)
-    if (created) hibernate.enforceCap()
-    return afterActivate.profiles.find((p) => p.id === profile.id) ?? profile
+    await activateAndPersist(profile)
+    return store.getData().profiles.find((p) => p.id === profile.id) ?? profile
   })
 
   handle<Profile>(IPC.profilesUpdate, async (_e, rawId, rawPatch) => {
@@ -167,6 +188,9 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     const id = idSchema.parse(rawId)
     findProfile(id)
 
+    const wasActiveView = views.getActiveId() === id
+    const wasLastActive = store.getData().lastActiveProfileId === id
+
     // 1. Hancurkan view.
     views.destroyView(id)
     // 2. Bersihkan storage & cache sesi (tunggu sampai selesai).
@@ -177,33 +201,28 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       if (d.lastActiveProfileId === id) d.lastActiveProfileId = null
     })
 
-    // 4. Jika profil yang dihapus sedang tampil, tampilkan profil lain bila ada.
-    if (views.getActiveId() === null && next.profiles.length > 0) {
+    // 4. Jika profil yang dihapus sedang tampil/terakhir aktif, tampilkan profil lain bila ada.
+    if ((wasActiveView || wasLastActive) && next.profiles.length > 0) {
       const fallback = next.profiles.find((p) => p.id === next.lastActiveProfileId) ?? next.profiles[0]
-      const { created } = views.activate(fallback)
-      const afterFallback = await store.update((d) => {
-        d.lastActiveProfileId = fallback.id
-        const p = d.profiles.find((x) => x.id === fallback.id)
-        if (p) {
-          p.lastOpenedAt = Date.now()
-          p.updatedAt = Date.now()
-        }
-      })
-      emitWorkspace(ctx, afterFallback)
-      if (created) hibernate.enforceCap()
+      await activateAndPersist(fallback)
     } else {
       emitWorkspace(ctx, next)
     }
 
     // 5. Hapus direktori partisi fisik (setelah sesi dilepas dari semua view).
     await sessions.purgePartitionOnDelete(id)
-    emitRuntime(ctx, id, { state: 'sleeping', currentUrl: '', canGoBack: false, canGoForward: false, lastOpenedAt: null })
   })
 
   handle<void>(IPC.profilesClearCacheOnly, async (_e, rawId) => {
     const id = idSchema.parse(rawId)
     findProfile(id)
     await sessions.clearCacheOnly(id)
+  })
+
+  handle<void>(IPC.profilesShowContextMenu, (_e, rawId) => {
+    const id = idSchema.parse(rawId)
+    const profile = findProfile(id)
+    showProfileContextMenu(menuDeps, profile)
   })
 
   // -------------------------------------------------------------------------
@@ -260,6 +279,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     emitWorkspace(ctx, next)
   })
 
+  handle<void>(IPC.foldersShowContextMenu, (_e, rawId) => {
+    const id = idSchema.parse(rawId)
+    findFolder(id)
+    showFolderContextMenu(menuDeps, id)
+  })
+
   // -------------------------------------------------------------------------
   // View
   // -------------------------------------------------------------------------
@@ -267,20 +292,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   handle<void>(IPC.viewActivate, async (_e, rawId) => {
     const id = idSchema.parse(rawId)
     const profile = findProfile(id)
-    const { created } = views.activate(profile)
-
-    const next = await store.update((d) => {
-      d.lastActiveProfileId = id
-      const p = d.profiles.find((x) => x.id === id)
-      if (p) {
-        p.lastOpenedAt = Date.now()
-        p.updatedAt = Date.now()
-      }
-    })
-    emitWorkspace(ctx, next)
-
-    // LRU cap: jika view baru dibuat dan melebihi batas, tidurkan yang terlama.
-    if (created) hibernate.enforceCap()
+    await activateAndPersist(profile)
   })
 
   handle<void>(IPC.viewSyncBounds, (_e, rawBounds) => {
@@ -320,4 +332,4 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   // -------------------------------------------------------------------------
 }
 
-export { emitRuntime, emitWorkspace }
+export { emitRuntime, emitUiCommand, emitWorkspace }

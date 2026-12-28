@@ -4,10 +4,11 @@ import type {
   AppSettings,
   Folder,
   Profile,
-  ProfileRuntimeStatus,
   RuntimeMap,
+  UiCommand,
   WorkspaceData
 } from '../../../shared/types'
+import { getOrderedProfiles } from '../utils/profileOrder'
 
 export type ModalState =
   | { type: 'profile'; mode: 'create'; folderId: string | null }
@@ -18,12 +19,6 @@ export type ModalState =
   | { type: 'confirm-delete-profile'; profileId: string }
   | { type: 'confirm-delete-folder'; folderId: string }
   | null
-
-export interface ContextMenuState {
-  x: number
-  y: number
-  profileId: string
-}
 
 export interface ToastState {
   id: number
@@ -38,27 +33,17 @@ interface AppState {
   activeProfileId: string | null
   search: string
   modal: ModalState
-  contextMenu: ContextMenuState | null
   toast: ToastState | null
   /** Snapshot latar belakang saat overlay aktif (data URL gambar blur). */
   overlaySnapshot: string | null
-  /** Menandai sedang ada modal/overlay yang membutuhkan view disembunyikan. */
-  overlayActive: boolean
   /** Tema efektif yang sedang dipakai (hasil resolusi 'system'). */
   isDark: boolean
 
   init: () => Promise<void>
-  setData: (data: WorkspaceData) => void
-  setRuntime: (profileId: string, status: ProfileRuntimeStatus) => void
   setSearch: (q: string) => void
   setModal: (modal: ModalState) => void
-  openContextMenu: (menu: ContextMenuState) => void
-  closeContextMenu: () => void
   showToast: (message: string, tone?: ToastState['tone']) => void
-  clearToast: () => void
   setOverlaySnapshot: (url: string | null) => void
-  setOverlayActive: (active: boolean) => void
-  setActiveProfileId: (id: string | null) => void
   setIsDark: (isDark: boolean) => void
 
   // Aksi yang memanggil IPC
@@ -66,12 +51,12 @@ interface AppState {
   createProfile: (input: { name: string; avatarText: string; avatarColor: string; folderId: string | null }) => Promise<Profile>
   updateProfile: (id: string, patch: Partial<Pick<Profile, 'name' | 'avatarText' | 'avatarColor' | 'folderId' | 'isPinned' | 'sortOrder'>>) => Promise<void>
   deleteProfile: (id: string) => Promise<void>
-  clearCacheOnly: (id: string) => Promise<void>
-  hibernateProfile: (id: string) => Promise<void>
+  showProfileContextMenu: (id: string) => Promise<void>
   hibernateAllInactive: () => Promise<void>
   createFolder: (name: string) => Promise<Folder>
   updateFolder: (id: string, patch: Partial<Pick<Folder, 'name' | 'isCollapsed' | 'sortOrder'>>) => Promise<void>
   deleteFolder: (id: string) => Promise<void>
+  showFolderContextMenu: (id: string) => Promise<void>
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>
   toggleTheme: () => Promise<void>
   toggleSidebarCompact: () => Promise<void>
@@ -79,8 +64,52 @@ interface AppState {
 
 let toastSeq = 0
 let toastTimer: ReturnType<typeof setTimeout> | null = null
+let listenersBound = false
 
 const api = (): typeof window.akunMuse => window.akunMuse
+
+function handleUiCommand(cmd: UiCommand, get: () => AppState): void {
+  const s = get()
+  switch (cmd.type) {
+    case 'open-profile-modal':
+      s.setModal(
+        cmd.mode === 'create'
+          ? { type: 'profile', mode: 'create', folderId: cmd.folderId }
+          : { type: 'profile', mode: 'edit', profileId: cmd.profileId }
+      )
+      break
+    case 'open-folder-modal':
+      s.setModal(
+        cmd.mode === 'create'
+          ? { type: 'folder', mode: 'create' }
+          : { type: 'folder', mode: 'edit', folderId: cmd.folderId }
+      )
+      break
+    case 'open-delete-profile':
+      s.setModal({ type: 'confirm-delete-profile', profileId: cmd.profileId })
+      break
+    case 'open-delete-folder':
+      s.setModal({ type: 'confirm-delete-folder', folderId: cmd.folderId })
+      break
+    case 'toast':
+      s.showToast(cmd.message, cmd.tone)
+      break
+    case 'shortcut-switch-index': {
+      if (s.modal !== null) return
+      const id = getOrderedProfiles(s.data)[cmd.index]
+      if (id) void s.activateProfile(id)
+      break
+    }
+    case 'shortcut-toggle-sidebar':
+      if (s.modal !== null) return
+      void s.toggleSidebarCompact()
+      break
+    case 'shortcut-hibernate-all-inactive':
+      if (s.modal !== null) return
+      void s.hibernateAllInactive()
+      break
+  }
+}
 
 export const useAppStore = create<AppState>((set, get) => ({
   ready: false,
@@ -89,34 +118,57 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeProfileId: null,
   search: '',
   modal: null,
-  contextMenu: null,
   toast: null,
   overlaySnapshot: null,
-  overlayActive: false,
   isDark: false,
 
   init: async () => {
+    if (!listenersBound) {
+      listenersBound = true
+      api().events.onWorkspaceChanged((data) => {
+        set((s) => {
+          const validIds = new Set(data.profiles.map((p) => p.id))
+          const nextRuntime: RuntimeMap = {}
+          for (const [id, status] of Object.entries(s.runtime)) {
+            if (validIds.has(id)) nextRuntime[id] = status
+          }
+          const activeStillExists = s.activeProfileId !== null && validIds.has(s.activeProfileId)
+          return {
+            data,
+            runtime: nextRuntime,
+            activeProfileId: activeStillExists ? s.activeProfileId : data.lastActiveProfileId
+          }
+        })
+      })
+      api().events.onRuntimeUpdate(({ profileId, status }) => {
+        set((s) => {
+          if (s.ready && !s.data.profiles.some((p) => p.id === profileId)) return s
+          return { runtime: { ...s.runtime, [profileId]: status } }
+        })
+      })
+      api().events.onUiCommand((cmd) => {
+        handleUiCommand(cmd, get)
+      })
+    }
+
     const snap = await api().workspace.getAll()
-    set({
-      ready: true,
-      data: snap.data,
-      runtime: snap.runtime,
-      activeProfileId: snap.data.lastActiveProfileId
-    })
-    api().events.onWorkspaceChanged((data) => {
-      set({ data })
-    })
-    api().events.onRuntimeUpdate(({ profileId, status }) => {
-      set((s) => ({ runtime: { ...s.runtime, [profileId]: status } }))
+    set((s) => {
+      const validIds = new Set(snap.data.profiles.map((p) => p.id))
+      const mergedRuntime: RuntimeMap = { ...snap.runtime }
+      for (const [id, status] of Object.entries(s.runtime)) {
+        if (validIds.has(id) && !(id in mergedRuntime)) mergedRuntime[id] = status
+      }
+      return {
+        ready: true,
+        data: snap.data,
+        runtime: mergedRuntime,
+        activeProfileId: snap.data.lastActiveProfileId
+      }
     })
   },
 
-  setData: (data) => set({ data }),
-  setRuntime: (profileId, status) => set((s) => ({ runtime: { ...s.runtime, [profileId]: status } })),
   setSearch: (search) => set({ search }),
-  setModal: (modal) => set({ modal, contextMenu: null }),
-  openContextMenu: (contextMenu) => set({ contextMenu }),
-  closeContextMenu: () => set({ contextMenu: null }),
+  setModal: (modal) => set({ modal }),
   showToast: (message, tone = 'info') => {
     if (toastTimer) clearTimeout(toastTimer)
     const id = ++toastSeq
@@ -125,15 +177,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (get().toast?.id === id) set({ toast: null })
     }, 3200)
   },
-  clearToast: () => set({ toast: null }),
   setOverlaySnapshot: (overlaySnapshot) => set({ overlaySnapshot }),
-  setOverlayActive: (overlayActive) => set({ overlayActive }),
-  setActiveProfileId: (activeProfileId) => set({ activeProfileId }),
   setIsDark: (isDark) => set({ isDark }),
 
   activateProfile: async (profileId) => {
     const prev = get().activeProfileId
-    set({ activeProfileId: profileId, contextMenu: null })
+    set({ activeProfileId: profileId })
     try {
       await api().view.activate(profileId)
     } catch (err) {
@@ -153,20 +202,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   deleteProfile: async (id) => {
-    const wasActive = get().activeProfileId === id
     await api().profiles.delete(id)
-    if (wasActive) {
-      const next = get().data.profiles.find((p) => p.id !== id)
-      set({ activeProfileId: next?.id ?? null })
-    }
   },
 
-  clearCacheOnly: async (id) => {
-    await api().profiles.clearCacheOnly(id)
-  },
-
-  hibernateProfile: async (id) => {
-    await api().view.hibernate(id)
+  showProfileContextMenu: async (id) => {
+    await api().profiles.showContextMenu(id)
   },
 
   hibernateAllInactive: async () => {
@@ -188,6 +228,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   deleteFolder: async (id) => {
     await api().folders.delete(id)
+  },
+
+  showFolderContextMenu: async (id) => {
+    await api().folders.showContextMenu(id)
   },
 
   updateSettings: async (patch) => {

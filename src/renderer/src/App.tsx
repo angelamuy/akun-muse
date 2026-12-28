@@ -3,11 +3,15 @@ import { Sidebar } from './components/Sidebar'
 import { TopControlStrip } from './components/TopControlStrip'
 import { EmptyState } from './components/EmptyState'
 import { CrashRecoveryOverlay } from './components/CrashRecoveryOverlay'
-import { ProfileModal } from './components/ProfileModal'
-import { FolderModal } from './components/FolderModal'
-import { SettingsModal } from './components/SettingsModal'
-import { ConfirmDeleteFolderModal, ConfirmDeleteProfileModal } from './components/ConfirmModals'
-import { ContextMenu } from './components/ContextMenu'
+import { SleepingState } from './components/SleepingState'
+import { BrandMark } from './components/BrandMark'
+import {
+  ConfirmDeleteFolderModal,
+  ConfirmDeleteProfileModal,
+  FolderModal,
+  ProfileModal,
+  SettingsModal
+} from './components/modals'
 import { useAppStore } from './store/useAppStore'
 import { useViewportSync } from './hooks/useViewportSync'
 import { useShortcuts } from './hooks/useShortcuts'
@@ -22,12 +26,11 @@ export default function App(): React.JSX.Element {
   const data = useAppStore((s) => s.data)
   const runtime = useAppStore((s) => s.runtime)
   const activeProfileId = useAppStore((s) => s.activeProfileId)
+  const activateProfile = useAppStore((s) => s.activateProfile)
   const modal = useAppStore((s) => s.modal)
   const setModal = useAppStore((s) => s.setModal)
-  const toast = useAppStore((s) => s.toast)
   const overlaySnapshot = useAppStore((s) => s.overlaySnapshot)
   const setOverlaySnapshot = useAppStore((s) => s.setOverlaySnapshot)
-  const setOverlayActive = useAppStore((s) => s.setOverlayActive)
   const setIsDark = useAppStore((s) => s.setIsDark)
 
   const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -59,7 +62,6 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     let cancelled = false
     if (overlayOpen) {
-      setOverlayActive(true)
       void window.akunMuse.view
         .setOverlayMode(true)
         .then((res) => {
@@ -68,13 +70,12 @@ export default function App(): React.JSX.Element {
         .catch(() => undefined)
     } else {
       setOverlaySnapshot(null)
-      setOverlayActive(false)
       void window.akunMuse.view.setOverlayMode(false).catch(() => undefined)
     }
     return () => {
       cancelled = true
     }
-  }, [overlayOpen, setOverlayActive, setOverlaySnapshot])
+  }, [overlayOpen, setOverlaySnapshot])
 
   const activeProfile = data.profiles.find((p) => p.id === activeProfileId) ?? null
   const activeRuntime = activeProfileId ? runtime[activeProfileId] : undefined
@@ -102,17 +103,11 @@ export default function App(): React.JSX.Element {
 
           {activeProfile && isCrashed && <CrashRecoveryOverlay />}
 
-          {activeProfile && !isCrashed && activeRuntime?.state === 'sleeping' && (
-            <div className="flex h-full items-center justify-center">
-              <div className="flex flex-col items-center gap-2 text-center">
-                <span className="text-[13px] font-medium" style={{ color: 'var(--text)' }}>
-                  Akun “{activeProfile.name}” sedang tidur
-                </span>
-                <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                  Membangunkan sesi…
-                </span>
-              </div>
-            </div>
+          {activeProfile && !isCrashed && (!activeRuntime || activeRuntime.state === 'sleeping') && (
+            <SleepingState
+              profile={activeProfile}
+              onWake={() => void activateProfile(activeProfile.id)}
+            />
           )}
         </div>
       </main>
@@ -136,26 +131,12 @@ export default function App(): React.JSX.Element {
         <ConfirmDeleteFolderModal folderId={modal.folderId} onClose={() => setModal(null)} />
       )}
 
-      <ContextMenu />
-
-      {/* Toast */}
-      {toast && (
-        <div
-          key={toast.id}
-          className="fixed bottom-5 left-1/2 z-[60] -translate-x-1/2 rounded-xl border px-4 py-2 text-[12.5px] font-medium shadow-lg animate-pop-in"
-          style={{
-            background: 'var(--bg)',
-            borderColor: 'var(--border)',
-            color: toast.tone === 'error' ? 'var(--danger)' : toast.tone === 'success' ? 'var(--online)' : 'var(--text)'
-          }}
-        >
-          {toast.message}
-        </div>
-      )}
-
       {!ready && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center" style={{ background: 'var(--bg)', color: 'var(--text-muted)' }}>
-          Memuat Akun Muse…
+        <div className="ambient-stage fixed inset-0 z-[70] flex flex-col items-center justify-center gap-3.5">
+          <BrandMark size={48} className="animate-pulse-dot" />
+          <span className="text-[13px] font-medium" style={{ color: 'var(--text-muted)' }}>
+            Memuat Akun Muse…
+          </span>
         </div>
       )}
     </div>

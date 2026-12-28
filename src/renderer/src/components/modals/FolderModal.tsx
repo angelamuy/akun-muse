@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { errorMessage, useAppStore } from '../store/useAppStore'
+import { FolderPlus } from 'lucide-react'
+import { errorMessage, useAppStore } from '../../store/useAppStore'
 import { Modal, inputClass, labelClass, primaryBtnClass, secondaryBtnClass } from './Modal'
 
 interface Props {
@@ -53,33 +54,48 @@ export function FolderModal({ mode, folderId, onClose }: Props): React.JSX.Eleme
       title={mode === 'create' ? 'Folder Baru' : 'Ganti Nama Folder'}
       subtitle="Kelompokkan akun, mis. Utama, Promo, atau Arsip."
       onClose={onClose}
-      width={400}
+      width={410}
     >
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
-        <div>
-          <label className={labelClass} style={{ color: 'var(--text-muted)' }}>
-            Nama Folder
-          </label>
-          <input
-            autoFocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="mis. Utama, Promo, Seri NH"
-            maxLength={60}
-            className={inputClass}
-            style={{ background: 'var(--input-bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
-          />
+        <div className="flex items-center gap-3">
+          <span
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl"
+            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
+            <FolderPlus size={18} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <label className={labelClass} style={{ color: 'var(--text-muted)' }}>
+              Nama Folder
+            </label>
+            <input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="mis. Utama, Promo, Seri NH"
+              maxLength={60}
+              className={inputClass}
+            />
+          </div>
         </div>
         {error && (
-          <div className="rounded-lg px-3 py-2 text-[12px]" style={{ background: 'color-mix(in srgb, var(--danger) 12%, transparent)', color: 'var(--danger)' }}>
+          <div
+            className="rounded-xl px-3.5 py-2 text-[12px] font-medium"
+            style={{ background: 'color-mix(in srgb, var(--danger) 12%, transparent)', color: 'var(--danger)' }}
+          >
             {error}
           </div>
         )}
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className={secondaryBtnClass} style={{ borderColor: 'var(--border)', color: 'var(--text)' }}>
+        <div className="mt-1 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className={secondaryBtnClass}
+            style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
+          >
             Batal
           </button>
-          <button type="submit" disabled={busy || !name.trim()} className={primaryBtnClass(busy || !name.trim())} style={{ background: 'var(--accent)' }}>
+          <button type="submit" disabled={busy || !name.trim()} className={primaryBtnClass(busy || !name.trim())}>
             {busy ? 'Menyimpan…' : mode === 'create' ? 'Buat Folder' : 'Simpan'}
           </button>
         </div>

@@ -88,6 +88,18 @@ export interface OverlayResult {
   snapshotDataUrl?: string
 }
 
+export type UiCommand =
+  | { type: 'open-profile-modal'; mode: 'create'; folderId: string | null }
+  | { type: 'open-profile-modal'; mode: 'edit'; profileId: string }
+  | { type: 'open-folder-modal'; mode: 'create' }
+  | { type: 'open-folder-modal'; mode: 'edit'; folderId: string }
+  | { type: 'open-delete-profile'; profileId: string }
+  | { type: 'open-delete-folder'; folderId: string }
+  | { type: 'toast'; message: string; tone: 'info' | 'success' | 'error' }
+  | { type: 'shortcut-switch-index'; index: number }
+  | { type: 'shortcut-toggle-sidebar' }
+  | { type: 'shortcut-hibernate-all-inactive' }
+
 /** Kontrak API yang diekspos ke Renderer lewat contextBridge (`window.akunMuse`). */
 export interface AkunMuseAPI {
   workspace: {
@@ -99,11 +111,13 @@ export interface AkunMuseAPI {
     update: (id: string, patch: ProfileUpdatePatch) => Promise<Profile>
     delete: (id: string) => Promise<void>
     clearCacheOnly: (id: string) => Promise<void>
+    showContextMenu: (id: string) => Promise<void>
   }
   folders: {
     create: (name: string) => Promise<Folder>
     update: (id: string, patch: FolderUpdatePatch) => Promise<Folder>
     delete: (id: string) => Promise<void>
+    showContextMenu: (id: string) => Promise<void>
   }
   view: {
     activate: (profileId: string) => Promise<void>
@@ -117,6 +131,7 @@ export interface AkunMuseAPI {
   events: {
     onRuntimeUpdate: (cb: (payload: { profileId: string; status: ProfileRuntimeStatus }) => void) => () => void
     onWorkspaceChanged: (cb: (data: WorkspaceData) => void) => () => void
+    onUiCommand: (cb: (cmd: UiCommand) => void) => () => void
   }
 }
 
@@ -127,9 +142,11 @@ export const IPC = {
   profilesUpdate: 'profiles:update',
   profilesDelete: 'profiles:delete',
   profilesClearCacheOnly: 'profiles:clear-cache-only',
+  profilesShowContextMenu: 'profiles:show-context-menu',
   foldersCreate: 'folders:create',
   foldersUpdate: 'folders:update',
   foldersDelete: 'folders:delete',
+  foldersShowContextMenu: 'folders:show-context-menu',
   viewActivate: 'view:activate',
   viewSyncBounds: 'view:sync-bounds',
   viewSetOverlayMode: 'view:set-overlay-mode',
@@ -138,5 +155,6 @@ export const IPC = {
   viewHibernate: 'view:hibernate',
   viewHibernateAllInactive: 'view:hibernate-all-inactive',
   eventRuntimeUpdate: 'event:runtime-update',
-  eventWorkspaceChanged: 'event:workspace-changed'
+  eventWorkspaceChanged: 'event:workspace-changed',
+  eventUiCommand: 'event:ui-command'
 } as const

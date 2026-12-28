@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
-import { Check } from 'lucide-react'
-import { AVATAR_COLORS, deriveAvatarColor, deriveAvatarText } from '../../../shared/constants'
-import { createProfileSchema } from '../../../shared/schemas'
-import { errorMessage, useAppStore } from '../store/useAppStore'
+import { Check, ChevronDown } from 'lucide-react'
+import { AVATAR_COLORS, deriveAvatarColor, deriveAvatarText } from '../../../../shared/constants'
+import { createProfileSchema } from '../../../../shared/schemas'
+import { errorMessage, useAppStore } from '../../store/useAppStore'
 import { Modal, inputClass, labelClass, primaryBtnClass, secondaryBtnClass } from './Modal'
 
 interface Props {
@@ -32,6 +32,7 @@ export function ProfileModal({ mode, profileId, folderId, onClose }: Props): Rea
   // Inisial & warna otomatis mengikuti nama selama pengguna belum mengubah manual.
   const effectiveAvatarText = avatarTouched ? avatarText : deriveAvatarText(name)
   const effectiveAvatarColor = colorTouched ? avatarColor : deriveAvatarColor(name || 'a')
+  const selectedFolderName = targetFolderId ? data.folders.find((f) => f.id === targetFolderId)?.name : null
 
   const palette = useMemo(() => {
     const set = new Set<string>([...AVATAR_COLORS, effectiveAvatarColor])
@@ -74,20 +75,51 @@ export function ProfileModal({ mode, profileId, folderId, onClose }: Props): Rea
       subtitle={
         mode === 'create'
           ? 'Profil baru langsung membuka https://muse.ai dengan sesi terisolasi.'
-          : 'Ubah nama, avatar, atau folder akun.'
+          : 'Ubah nama, inisial, warna avatar, atau folder akun.'
       }
       onClose={onClose}
     >
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
-        {/* Pratinjau avatar */}
-        <div className="flex items-center gap-3">
-          <span
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-[16px] font-semibold text-white shadow-sm"
-            style={{ background: effectiveAvatarColor }}
-          >
-            {(effectiveAvatarText || '?').slice(0, 2)}
-          </span>
+        {/* Live Preview Card */}
+        <div
+          className="flex items-center gap-3 rounded-2xl border px-3.5 py-3"
+          style={{ background: 'var(--card-active)', borderColor: 'var(--card-active-border)' }}
+        >
+          <div className="relative shrink-0">
+            <span
+              className="flex h-10 w-10 items-center justify-center rounded-full text-[14px] font-bold text-white"
+              style={{
+                background: effectiveAvatarColor,
+                boxShadow: '0 0 0 2px var(--card-active), 0 0 0 3.5px var(--accent)'
+              }}
+            >
+              {(effectiveAvatarText || '?').slice(0, 2)}
+            </span>
+            <span
+              className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full"
+              style={{ background: 'var(--online)', border: '2px solid var(--surface)' }}
+            />
+          </div>
           <div className="min-w-0 flex-1">
+            <div className="truncate text-[13.5px] font-semibold" style={{ color: 'var(--accent)' }}>
+              {name.trim() || 'Nama Akun'}
+            </div>
+            <div className="mt-0.5 truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              <span style={{ color: 'var(--online)' }}>Sedang aktif</span>
+              {selectedFolderName ? ` · ${selectedFolderName}` : ' · Daftar utama'}
+            </div>
+          </div>
+          <span
+            className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+            style={{ background: 'var(--surface)', color: 'var(--text-muted)' }}
+          >
+            Pratinjau
+          </span>
+        </div>
+
+        {/* Nama & Inisial */}
+        <div className="grid grid-cols-[1fr_88px] gap-3">
+          <div>
             <label className={labelClass} style={{ color: 'var(--text-muted)' }}>
               Nama Akun
             </label>
@@ -95,30 +127,26 @@ export function ProfileModal({ mode, profileId, folderId, onClose }: Props): Rea
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="mis. nano, taspromo, fajar, nh 15"
+              placeholder="mis. nano, taspromo, fajar"
               maxLength={80}
               className={inputClass}
-              style={{ background: 'var(--input-bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
             />
           </div>
-        </div>
-
-        {/* Inisial manual */}
-        <div>
-          <label className={labelClass} style={{ color: 'var(--text-muted)' }}>
-            Inisial Avatar (1–2 huruf, opsional)
-          </label>
-          <input
-            value={avatarTouched ? avatarText : effectiveAvatarText}
-            onChange={(e) => {
-              setAvatarTouched(true)
-              setAvatarText(e.target.value.slice(0, 2))
-            }}
-            placeholder="Otomatis dari nama"
-            maxLength={2}
-            className={`${inputClass} w-28 text-center font-semibold uppercase`}
-            style={{ background: 'var(--input-bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
-          />
+          <div>
+            <label className={labelClass} style={{ color: 'var(--text-muted)' }}>
+              Inisial
+            </label>
+            <input
+              value={avatarTouched ? avatarText : effectiveAvatarText}
+              onChange={(e) => {
+                setAvatarTouched(true)
+                setAvatarText(e.target.value.slice(0, 2))
+              }}
+              placeholder="Auto"
+              maxLength={2}
+              className={`${inputClass} text-center font-bold uppercase`}
+            />
+          </div>
         </div>
 
         {/* Warna avatar */}
@@ -137,15 +165,19 @@ export function ProfileModal({ mode, profileId, folderId, onClose }: Props): Rea
                   setAvatarColor(c)
                 }}
                 className="flex h-7 w-7 items-center justify-center rounded-full transition-transform hover:scale-110"
-                style={{ background: c, boxShadow: effectiveAvatarColor === c ? '0 0 0 2px var(--bg), 0 0 0 4px var(--accent)' : undefined }}
+                style={{
+                  background: c,
+                  boxShadow:
+                    effectiveAvatarColor === c ? '0 0 0 2px var(--surface), 0 0 0 4px var(--accent)' : undefined
+                }}
               >
-                {effectiveAvatarColor === c && <Check size={13} className="text-white" />}
+                {effectiveAvatarColor === c && <Check size={13} strokeWidth={2.8} className="text-white" />}
               </button>
             ))}
             <label
-              className="relative flex h-7 w-7 cursor-pointer items-center justify-center overflow-hidden rounded-full border text-[11px]"
+              className="relative flex h-7 w-7 cursor-pointer items-center justify-center overflow-hidden rounded-full border text-[13px] font-medium transition-colors hover:bg-[var(--card-hover)]"
               title="Warna kustom"
-              style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-muted)' }}
             >
               +
               <input
@@ -166,23 +198,32 @@ export function ProfileModal({ mode, profileId, folderId, onClose }: Props): Rea
           <label className={labelClass} style={{ color: 'var(--text-muted)' }}>
             Folder
           </label>
-          <select
-            value={targetFolderId ?? ''}
-            onChange={(e) => setTargetFolderId(e.target.value || null)}
-            className={inputClass}
-            style={{ background: 'var(--input-bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
-          >
-            <option value="">Tanpa folder</option>
-            {data.folders.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </select>
+          <div className="relative">
+            <select
+              value={targetFolderId ?? ''}
+              onChange={(e) => setTargetFolderId(e.target.value || null)}
+              className={`${inputClass} appearance-none pr-9`}
+            >
+              <option value="">Tanpa folder</option>
+              {data.folders.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              size={15}
+              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
+              style={{ color: 'var(--text-muted)' }}
+            />
+          </div>
         </div>
 
         {error && (
-          <div className="rounded-lg px-3 py-2 text-[12px]" style={{ background: 'color-mix(in srgb, var(--danger) 12%, transparent)', color: 'var(--danger)' }}>
+          <div
+            className="rounded-xl px-3.5 py-2 text-[12px] font-medium"
+            style={{ background: 'color-mix(in srgb, var(--danger) 12%, transparent)', color: 'var(--danger)' }}
+          >
             {error}
           </div>
         )}
@@ -200,7 +241,6 @@ export function ProfileModal({ mode, profileId, folderId, onClose }: Props): Rea
             type="submit"
             disabled={busy || !name.trim()}
             className={primaryBtnClass(busy || !name.trim())}
-            style={{ background: 'var(--accent)' }}
           >
             {busy ? 'Menyimpan…' : mode === 'create' ? 'Tambah & Buka' : 'Simpan Perubahan'}
           </button>

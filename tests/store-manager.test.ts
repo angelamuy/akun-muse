@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
 import { StoreManager } from '../src/main/store-manager'
-import { createDefaultWorkspace, parseWorkspace } from '../src/shared/schemas'
+import { createDefaultWorkspace, parseWorkspace, updateProfilePatchSchema } from '../src/shared/schemas'
 
 const dirs: string[] = []
 
@@ -113,5 +113,40 @@ describe('StoreManager — recovery file korup', () => {
     const sm = new StoreManager({ dir })
     const res = await sm.load()
     expect(res.data).toEqual(createDefaultWorkspace())
+  })
+})
+
+describe('schemas — normalisasi & strict patch', () => {
+  test('parseWorkspace membersihkan folderId dan lastActiveProfileId yatim', () => {
+    const base = createDefaultWorkspace()
+    const raw = {
+      ...base,
+      lastActiveProfileId: 'missing-profile',
+      folders: [],
+      profiles: [
+        {
+          id: 'p1',
+          folderId: 'missing-folder',
+          name: 'Nano',
+          avatarText: 'NA',
+          avatarColor: '#6366F1',
+          lastUrl: 'https://muse.ai',
+          zoomFactor: 1,
+          isPinned: false,
+          sortOrder: 0,
+          lastOpenedAt: null,
+          createdAt: 1,
+          updatedAt: 1
+        }
+      ]
+    }
+    const parsed = parseWorkspace(raw)
+    expect(parsed.lastActiveProfileId).toBeNull()
+    expect(parsed.profiles[0].folderId).toBeNull()
+  })
+
+  test('updateProfilePatchSchema menolak field tak dikenal (.strict())', () => {
+    expect(updateProfilePatchSchema.safeParse({ name: 'Baru' }).success).toBe(true)
+    expect(updateProfilePatchSchema.safeParse({ name: 'Baru', extraField: true }).success).toBe(false)
   })
 })

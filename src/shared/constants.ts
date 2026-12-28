@@ -2,15 +2,15 @@ export const DEFAULT_MUSE_URL = 'https://muse.ai'
 
 /** Warna avatar yang disarankan (hex). Pengguna tetap bisa memilih warna lain. */
 export const AVATAR_COLORS = [
+  '#0064E0', // Meta Blue
   '#6366F1', // Indigo
+  '#8B5CF6', // Muse Violet
   '#10B981', // Emerald
+  '#0EA5E9', // Sky
   '#F59E0B', // Amber
   '#F43F5E', // Rose
-  '#0EA5E9', // Sky
-  '#8B5CF6', // Violet
   '#EC4899', // Pink
   '#14B8A6', // Teal
-  '#F97316', // Orange
   '#64748B' // Slate
 ] as const
 
@@ -37,7 +37,7 @@ export const MAIN_WINDOW_MIN_WIDTH = 980
 export const MAIN_WINDOW_MIN_HEIGHT = 620
 
 /** Tinggi bilah kontrol atas (px) — dipakai juga untuk offset viewport. */
-export const TOP_STRIP_HEIGHT = 36
+export const TOP_STRIP_HEIGHT = 44
 
 /** Nama file penyimpanan di dalam userData. */
 export const WORKSPACE_FILE = 'workspace-data.json'
@@ -49,10 +49,7 @@ export const AUTH_POPUP_HOSTS = [
   'accounts.youtube.com',
   'appleid.apple.com',
   'idmsa.apple.com',
-  'apple.com',
-  'google.com',
-  'gstatic.com',
-  'googleusercontent.com'
+  'iforgot.apple.com'
 ]
 
 export const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]

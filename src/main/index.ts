@@ -1,25 +1,31 @@
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { app, BrowserWindow, nativeTheme } from 'electron'
-import { emitRuntime, emitWorkspace, registerIpcHandlers, type IpcContext } from './ipc-handlers'
+import { app, BrowserWindow, Menu, nativeTheme } from 'electron'
+import { emitRuntime, emitUiCommand, emitWorkspace, registerIpcHandlers, type IpcContext } from './ipc-handlers'
 import { HibernateManager } from './hibernate-manager'
-import { SessionManager } from './session-manager'
+import { buildCleanUserAgent, SessionManager } from './session-manager'
 import { StoreManager } from './store-manager'
 import { ViewManager } from './view-manager'
 import { createMainWindow } from './window-manager'
 import type { Profile } from '../shared/types'
 
 // ---------------------------------------------------------------------------
-// Single Instance Lock — cegah dua jendela menulis JSON bersamaan.
+// Identitas app, path userData (%APPDATA%/Akun Muse), dan Clean UA fallback
+// wajib diset sebelum requestSingleInstanceLock() dan app.whenReady().
 // ---------------------------------------------------------------------------
+app.setName('Akun Muse')
+app.setAppUserModelId('com.akunmuse.app')
+const userData = join(app.getPath('appData'), 'Akun Muse')
+mkdirSync(userData, { recursive: true })
+app.setPath('userData', userData)
+app.setPath('sessionData', userData)
+app.userAgentFallback = buildCleanUserAgent(app.userAgentFallback)
+
+// Single Instance Lock — cegah dua jendela menulis JSON bersamaan.
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
 }
-
-// Nama folder userData: %APPDATA%/Akun Muse — wajib sebelum app.whenReady().
-app.setName('Akun Muse')
-app.setAppUserModelId('com.akunmuse.app')
 
 let mainWindow: BrowserWindow | null = null
 let ctx: IpcContext | null = null
@@ -35,11 +41,8 @@ function applyTheme(theme: 'light' | 'dark' | 'system'): void {
 
 async function bootstrap(): Promise<void> {
   await app.whenReady()
+  Menu.setApplicationMenu(null)
 
-  // Pastikan folder data berada di %APPDATA%/Akun Muse (bukan nama paket "akun-muse").
-  const userData = join(app.getPath('appData'), 'Akun Muse')
-  app.setPath('userData', userData)
-  app.setPath('sessionData', userData)
   store = new StoreManager({ dir: userData })
   const loaded = await store.load()
   applyTheme(loaded.data.settings.theme)
@@ -80,11 +83,13 @@ async function bootstrap(): Promise<void> {
           if (ctx) emitWorkspace(ctx, data)
         })
         .catch(() => undefined)
+    },
+    onShortcut: (cmd) => {
+      if (ctx) emitUiCommand(ctx, cmd)
     }
   })
 
   hibernate = new HibernateManager({
-    getInactiveLiveIds: () => views!.getInactiveLiveIds(),
     getLiveIds: () => views!.getLiveIds(),
     getActiveId: () => views!.getActiveId(),
     getLastActiveAt: () => views!.getLastActiveAt(),
@@ -135,7 +140,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   hibernate?.stop()
-  views?.destroyAll()
+  views?.destroyAll(true)
 })
 
 app.on('will-quit', (event) => {

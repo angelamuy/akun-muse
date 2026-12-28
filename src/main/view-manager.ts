@@ -1,19 +1,19 @@
-import { BrowserWindow, WebContentsView, shell, type Session, type WebContents } from 'electron'
-import {
-  AUTH_POPUP_HOSTS,
-  OAUTH_POPUP_HEIGHT,
-  OAUTH_POPUP_WIDTH,
-  clampZoom
-} from '../shared/constants'
+import { BrowserWindow, WebContentsView, type Session, type WebContents } from 'electron'
+import { clampZoom } from '../shared/constants'
+import { isAuthOrMuseUrl } from '../shared/url-policy'
 import type {
   NavigateAction,
   OverlayResult,
   Profile,
   ProfileRuntimeStatus,
   RuntimeMap,
+  UiCommand,
   ViewBounds
 } from '../shared/types'
+import { PopupManager } from './popup-manager'
 import type { SessionManager } from './session-manager'
+
+export { isAuthOrMuseUrl }
 
 export interface ViewManagerDeps {
   getWindow: () => BrowserWindow | null
@@ -23,6 +23,8 @@ export interface ViewManagerDeps {
   onRuntimeUpdate: (profileId: string, status: ProfileRuntimeStatus) => void
   /** Dipanggil saat URL/zoom/lastOpenedAt profil perlu dipersist. */
   onProfilePersist: (profileId: string, patch: Partial<Pick<Profile, 'lastUrl' | 'zoomFactor' | 'lastOpenedAt'>>) => void
+  /** Dipanggil saat pintasan keyboard ditekan di dalam WebContentsView. */
+  onShortcut?: (cmd: UiCommand) => void
 }
 
 interface LiveView {
@@ -32,6 +34,7 @@ interface LiveView {
   crashed: boolean
   loading: boolean
   currentUrl: string
+  zoomFactor: number
   canGoBack: boolean
   canGoForward: boolean
   lastOpenedAt: number | null
@@ -39,27 +42,14 @@ interface LiveView {
   urlSaveTimer: NodeJS.Timeout | null
 }
 
-/** Host `muse.ai` (termasuk subdomain) atau domain auth OAuth yang diizinkan. */
-export function isAuthOrMuseUrl(rawUrl: string): boolean {
-  try {
-    const u = new URL(rawUrl)
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
-    const host = u.hostname.toLowerCase()
-    if (host === 'muse.ai' || host.endsWith('.muse.ai')) return true
-    return AUTH_POPUP_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))
-  } catch {
-    return false
-  }
-}
-
 /**
  * Mengelola pool `WebContentsView` (satu per profil aktif), sinkronisasi bounds,
  * overlay bridge (sembunyikan view saat modal terbuka + snapshot blur), dan
- * popup OAuth terisolasi.
+ * delegasi popup OAuth terisolasi ke `PopupManager`.
  */
 export class ViewManager {
   private readonly views = new Map<string, LiveView>()
-  private readonly popups = new Set<BrowserWindow>()
+  private readonly popups: PopupManager
   private activeId: string | null = null
   private bounds: ViewBounds | null = null
   private overlayActive = false
@@ -67,6 +57,7 @@ export class ViewManager {
 
   constructor(deps: ViewManagerDeps) {
     this.deps = deps
+    this.popups = new PopupManager({ getWindow: deps.getWindow })
   }
 
   // -------------------------------------------------------------------------
@@ -79,10 +70,6 @@ export class ViewManager {
 
   hasView(profileId: string): boolean {
     return this.views.has(profileId)
-  }
-
-  getLiveCount(): number {
-    return this.views.size
   }
 
   /** ID profil hidup yang tidak sedang tampil. */
@@ -104,25 +91,6 @@ export class ViewManager {
     return map
   }
 
-  getBounds(): ViewBounds | null {
-    return this.bounds
-  }
-
-  /** Tangkapan layar view aktif (untuk diagnosa / overlay). */
-  async captureActive(): Promise<string | null> {
-    const lv = this.activeId ? this.views.get(this.activeId) : undefined
-    if (!lv) return null
-    const wc = lv.view.webContents
-    if (wc.isDestroyed()) return null
-    try {
-      const img = await wc.capturePage()
-      if (img.isEmpty()) return null
-      return img.resize({ width: 960 }).toDataURL()
-    } catch {
-      return null
-    }
-  }
-
   getRuntimeStatus(profileId: string): ProfileRuntimeStatus {
     const lv = this.views.get(profileId)
     if (!lv) {
@@ -141,14 +109,19 @@ export class ViewManager {
     let state: ProfileRuntimeStatus['state']
     if (lv.crashed) state = 'crashed'
     else if (lv.loading) state = 'loading'
-    else if (lv.profileId === this.activeId) state = 'active'
-    else state = 'sleeping' // hidup di memori tetapi tidak tampil
+    else state = 'active'
     return {
       state,
       currentUrl: lv.currentUrl,
       canGoBack: lv.canGoBack,
       canGoForward: lv.canGoForward,
       lastOpenedAt: lv.lastOpenedAt
+    }
+  }
+
+  private syncVisibility(lv: LiveView): void {
+    if (!lv.view.webContents.isDestroyed()) {
+      lv.view.setVisible(!this.overlayActive && !lv.crashed)
     }
   }
 
@@ -164,7 +137,7 @@ export class ViewManager {
    * Tampilkan profil. Jika view belum ada, buat baru dan muat `lastUrl`.
    * Mengembalikan `created: true` bila view baru dibuat (untuk LRU cap).
    */
-  activate(profile: Profile): { created: boolean } {
+  activate(profile: Profile, opts?: { persistLastOpened?: boolean }): { created: boolean } {
     const win = this.deps.getWindow()
     if (!win || win.isDestroyed()) return { created: false }
 
@@ -186,6 +159,7 @@ export class ViewManager {
     if (previousActive && previousActive !== profile.id) {
       const prev = this.views.get(previousActive)
       if (prev) {
+        prev.lastActiveAt = now
         this.detachFromWindow(win, prev.view)
         this.emit(prev)
       }
@@ -194,9 +168,11 @@ export class ViewManager {
       win.contentView.addChildView(lv.view)
     }
     this.applyBounds(lv.view)
-    lv.view.setVisible(!this.overlayActive)
+    this.syncVisibility(lv)
 
-    this.deps.onProfilePersist(profile.id, { lastOpenedAt: now })
+    if (opts?.persistLastOpened !== false) {
+      this.deps.onProfilePersist(profile.id, { lastOpenedAt: now })
+    }
     this.emit(lv)
     return { created }
   }
@@ -214,6 +190,7 @@ export class ViewManager {
     })
     view.setBackgroundColor('#FFFFFF')
 
+    const initialZoom = clampZoom(profile.zoomFactor)
     const lv: LiveView = {
       view,
       profileId: profile.id,
@@ -221,6 +198,7 @@ export class ViewManager {
       crashed: false,
       loading: true,
       currentUrl: profile.lastUrl,
+      zoomFactor: initialZoom,
       canGoBack: false,
       canGoForward: false,
       lastOpenedAt: Date.now(),
@@ -231,23 +209,60 @@ export class ViewManager {
     this.wireWebContents(lv, wc, ses)
 
     void wc.loadURL(profile.lastUrl).catch(() => undefined)
-    wc.setZoomFactor(clampZoom(profile.zoomFactor))
+    wc.setZoomFactor(initialZoom)
     return lv
   }
 
   private wireWebContents(lv: LiveView, wc: WebContents, ses: Session): void {
-    wc.setWindowOpenHandler(({ url }) => {
-      if (isAuthOrMuseUrl(url)) {
-        this.openOAuthPopup(url, ses)
-      } else {
-        void shell.openExternal(url).catch(() => undefined)
+    wc.setWindowOpenHandler(({ url }) => this.popups.createWindowOpenHandler(url))
+
+    wc.on('did-create-window', (popup) => {
+      this.popups.attach(lv.profileId, popup, ses)
+    })
+
+    wc.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown' || this.overlayActive || !(input.control || input.meta) || input.alt) {
+        return
       }
-      return { action: 'deny' }
+      const key = input.key.toLowerCase()
+      if (!input.shift && key >= '1' && key <= '9') {
+        event.preventDefault()
+        this.deps.onShortcut?.({ type: 'shortcut-switch-index', index: Number(key) - 1 })
+        return
+      }
+      if (!input.shift && key === 'n') {
+        event.preventDefault()
+        this.deps.onShortcut?.({ type: 'open-profile-modal', mode: 'create', folderId: null })
+        return
+      }
+      if (!input.shift && key === 'b') {
+        event.preventDefault()
+        this.deps.onShortcut?.({ type: 'shortcut-toggle-sidebar' })
+        return
+      }
+      if (key === 'r') {
+        event.preventDefault()
+        this.navigate(input.shift ? 'hard-reload' : 'reload')
+        return
+      }
+      if (input.shift && key === 'h') {
+        event.preventDefault()
+        this.deps.onShortcut?.({ type: 'shortcut-hibernate-all-inactive' })
+      }
+    })
+
+    wc.on('dom-ready', () => {
+      if (!wc.isDestroyed()) {
+        wc.setZoomFactor(lv.zoomFactor)
+      }
     })
 
     wc.on('did-start-loading', () => {
       lv.loading = true
-      lv.crashed = false
+      if (lv.crashed) {
+        lv.crashed = false
+        this.syncVisibility(lv)
+      }
       this.emit(lv)
     })
 
@@ -258,10 +273,18 @@ export class ViewManager {
     })
 
     const onNavigate = (_e: unknown, url: string): void => {
-      lv.currentUrl = url
-      lv.crashed = false
+      if (!url.startsWith('chrome-error://')) {
+        lv.currentUrl = url
+        this.scheduleUrlSave(lv)
+      }
+      if (lv.crashed) {
+        lv.crashed = false
+        this.syncVisibility(lv)
+      }
+      if (!wc.isDestroyed()) {
+        wc.setZoomFactor(lv.zoomFactor)
+      }
       this.refreshNavState(lv)
-      this.scheduleUrlSave(lv)
       this.emit(lv)
     }
     wc.on('did-navigate', onNavigate)
@@ -273,6 +296,7 @@ export class ViewManager {
       if (details.reason === 'clean-exit') return
       lv.crashed = true
       lv.loading = false
+      this.syncVisibility(lv)
       this.emit(lv)
     })
 
@@ -356,7 +380,7 @@ export class ViewManager {
     this.overlayActive = false
     if (lv && win && !win.isDestroyed() && !lv.view.webContents.isDestroyed()) {
       this.applyBounds(lv.view)
-      lv.view.setVisible(true)
+      this.syncVisibility(lv)
     }
     return {}
   }
@@ -382,6 +406,7 @@ export class ViewManager {
         if (lv.crashed) {
           lv.crashed = false
           lv.loading = true
+          this.syncVisibility(lv)
           this.emit(lv)
           void wc.loadURL(lv.currentUrl || this.deps.getBaseUrl()).catch(() => undefined)
         } else {
@@ -403,6 +428,7 @@ export class ViewManager {
     const z = clampZoom(zoomFactor)
     const wc = lv.view.webContents
     if (wc.isDestroyed()) return
+    lv.zoomFactor = z
     wc.setZoomFactor(z)
     this.deps.onProfilePersist(lv.profileId, { zoomFactor: z })
     this.emit(lv)
@@ -444,6 +470,7 @@ export class ViewManager {
 
   /** Hancurkan view tanpa memancarkan event (dipakai saat profil dihapus). */
   destroyView(profileId: string): void {
+    this.popups.closeForProfile(profileId)
     const lv = this.views.get(profileId)
     if (!lv) return
     const win = this.deps.getWindow()
@@ -455,54 +482,19 @@ export class ViewManager {
   }
 
   /** Hapus semua view (saat aplikasi ditutup). */
-  destroyAll(): void {
-    for (const id of [...this.views.keys()]) this.destroyView(id)
-    for (const p of [...this.popups]) {
-      if (!p.isDestroyed()) p.destroy()
+  destroyAll(flushUrls = false): void {
+    if (flushUrls) {
+      for (const lv of this.views.values()) {
+        if (lv.urlSaveTimer) {
+          clearTimeout(lv.urlSaveTimer)
+          lv.urlSaveTimer = null
+          if (lv.currentUrl && /^https?:\/\//.test(lv.currentUrl)) {
+            this.deps.onProfilePersist(lv.profileId, { lastUrl: lv.currentUrl })
+          }
+        }
+      }
     }
-    this.popups.clear()
-  }
-
-  // -------------------------------------------------------------------------
-  // OAuth popup
-  // -------------------------------------------------------------------------
-
-  private openOAuthPopup(url: string, ses: Session): void {
-    const parent = this.deps.getWindow()
-    const popup = new BrowserWindow({
-      width: OAUTH_POPUP_WIDTH,
-      height: OAUTH_POPUP_HEIGHT,
-      parent: parent ?? undefined,
-      modal: false,
-      show: false,
-      title: 'Login',
-      autoHideMenuBar: true,
-      backgroundColor: '#FFFFFF',
-      webPreferences: {
-        session: ses,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        spellcheck: false
-      }
-    })
-    popup.setMenuBarVisibility(false)
-    this.popups.add(popup)
-
-    // Popup OAuth boleh membuka popup lain (mis. pemilih akun Google) di jendela yang sama.
-    popup.webContents.setWindowOpenHandler(({ url: nextUrl }) => {
-      if (isAuthOrMuseUrl(nextUrl)) {
-        void popup.loadURL(nextUrl).catch(() => undefined)
-      } else {
-        void shell.openExternal(nextUrl).catch(() => undefined)
-      }
-      return { action: 'deny' }
-    })
-
-    popup.once('ready-to-show', () => popup.show())
-    popup.on('closed', () => {
-      this.popups.delete(popup)
-    })
-    void popup.loadURL(url).catch(() => undefined)
+    for (const id of [...this.views.keys()]) this.destroyView(id)
+    this.popups.destroyAll()
   }
 }

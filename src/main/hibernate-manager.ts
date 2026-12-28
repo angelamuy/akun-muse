@@ -1,10 +1,5 @@
 import { HIBERNATE_TICK_MS } from '../shared/constants'
 
-export interface LruDecision {
-  /** Profil yang harus ditidurkan agar jumlah view hidup ≤ batas. */
-  toHibernate: string[]
-}
-
 /**
  * Logika murni LRU Active Pool Cap:
  * Jika jumlah view hidup melebihi `maxActiveViews`, tidurkan view tidak aktif
@@ -45,8 +40,6 @@ export function computeIdleEvictions(
 }
 
 export interface HibernateManagerDeps {
-  /** ID view hidup yang tidak aktif, terurut dari yang paling lama diam. */
-  getInactiveLiveIds: () => string[]
   getLiveIds: () => string[]
   getActiveId: () => string | null
   getLastActiveAt: () => Record<string, number>

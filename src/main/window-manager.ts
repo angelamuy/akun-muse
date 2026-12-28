@@ -13,7 +13,7 @@ export function createMainWindow(preloadPath: string, iconPath?: string): Browse
     minHeight: MAIN_WINDOW_MIN_HEIGHT,
     show: false,
     title: 'Akun Muse',
-    backgroundColor: '#09090B',
+    backgroundColor: '#101214',
     autoHideMenuBar: true,
     icon: iconPath,
     webPreferences: {

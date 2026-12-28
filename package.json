@@ -11,6 +11,8 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
+    "check": "npm run typecheck && npm run test",
+    "clean": "node -e \"const fs=require('node:fs'); for (const d of ['out','dist']) fs.rmSync(d,{recursive:true,force:true})\"",
     "build": "electron-vite build",
     "build:win": "npm run typecheck && electron-vite build && electron-builder --win --x64 --config electron-builder.yml"
   },

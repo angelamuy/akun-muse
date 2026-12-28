@@ -65,6 +65,7 @@ export class SessionManager {
       'filesystem',
       'indexdb',
       'localstorage',
+      'serviceworkers',
       'shadercache'
     ] as const
     await ses.clearStorageData({ storages: [...storages] }).catch(() => undefined)

@@ -8,8 +8,8 @@ import { SessionManager } from '../src/main/session-manager'
 import { StoreManager } from '../src/main/store-manager'
 import { ViewManager } from '../src/main/view-manager'
 
-const phase = process.env.SMOKE_PHASE === '2' ? 2 : 1
-const dir = process.env.SMOKE_USERDATA || mkdtempSync(join(tmpdir(), 'akun-muse-smoke-'))
+const phase = process.env['SMOKE_PHASE'] === '2' ? 2 : 1
+const dir = process.env['SMOKE_USERDATA'] || mkdtempSync(join(tmpdir(), 'akun-muse-smoke-'))
 app.setPath('userData', dir)
 app.setPath('sessionData', dir)
 
@@ -24,7 +24,7 @@ async function main(): Promise<void> {
 
   if (phase === 2) {
     // Simulasi startup berikutnya: sapu partisi yatim sebelum sesi dibuat.
-    const deletedDir = join(dir, 'Partitions', `profile_${process.env.SMOKE_DELETED_ID}`)
+    const deletedDir = join(dir, 'Partitions', `profile_${process.env['SMOKE_DELETED_ID'] ?? ''}`)
     log('phase2 deleted dir before sweep', existsSync(deletedDir))
     await sessions.purgeStalePartitions(store.getData().profiles.map((p) => p.id))
     log('phase2 deleted dir after sweep', existsSync(deletedDir))
@@ -47,7 +47,6 @@ async function main(): Promise<void> {
     onProfilePersist: () => undefined
   })
   const hibernate = new HibernateManager({
-    getInactiveLiveIds: () => views.getInactiveLiveIds(),
     getLiveIds: () => views.getLiveIds(),
     getActiveId: () => views.getActiveId(),
     getLastActiveAt: () => views.getLastActiveAt(),

@@ -51,7 +51,6 @@ describe('HibernateManager', () => {
   const makeDeps = (opts: { live: string[]; active: string | null; timeoutMs: number; maxActive: number }) => {
     const hibernated: string[] = []
     const deps = {
-      getInactiveLiveIds: () => opts.live.filter((id) => id !== opts.active),
       getLiveIds: () => opts.live,
       getActiveId: () => opts.active,
       getLastActiveAt: () => ({}),
