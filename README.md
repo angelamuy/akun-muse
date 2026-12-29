@@ -1,22 +1,27 @@
-# Akun Muse
+# Akun Muse (`2.0.0-preview.1` · Pratinjau Terbatas)
 
-Aplikasi desktop **Windows 10/11** untuk mengelola banyak akun **muse.ai** secara bersamaan dalam satu jendela. Setiap akun berjalan pada sesi Chromium yang **terisolasi penuh** — cookie, login, dan datanya tidak pernah bercampur antar akun.
+Aplikasi desktop **Windows 10/11 (x64)** untuk mengelola hingga **20 profil akun muse.ai** secara terisolasi dalam satu jendela. Dibangun di atas **Electron 45.8.2**, **Chromium 156**, dan database lokal **SQLite (`node:sqlite` WAL)** tanpa dependensi native C++.
 
-> Login sekali di tiap akun, dan akun tersebut tetap masuk selamanya.
+> **Status rilis: Pratinjau Terbatas (`2.0.0-preview.1`)**  
+> Isolasi sesi multi-akun dan login resmi (**K1**) telah terverifikasi pada Windows 10 Enterprise LTSC 2019 build 17763. Kemampuan API resmi muse.ai untuk pembacaan kuota otomatis (**K2**), pembaruan latar (**K3**), pelacakan pekerjaan independen server (**K4**), akses konteks percakapan resmi (**K5**), dan pengalihan lintas akun otomatis (**K6**) **belum terbukti / tidak tersedia**, sehingga seluruh bidang yang belum diketahui ditampilkan jujur sebagai **“Belum diketahui”** atau dinonaktifkan secara aman.
+
+Lihat laporan evaluasi lengkap di [docs/r0-evaluation.md](docs/r0-evaluation.md) dan pemetaan uji penerimaan `T01–T30` di [docs/acceptance-report.md](docs/acceptance-report.md).
 
 ---
 
 ## ✨ Fitur Utama
 
-| Fitur | Penjelasan |
+| Area | Fitur |
 | --- | --- |
-| **Isolasi sesi mutlak** | Tiap profil memakai partisi `persist:profile_<uuid>` sendiri. Cookie, LocalStorage, IndexedDB, dan cache tidak terbagi dengan akun lain. |
-| **Tambah akun 1 klik** | Profil baru langsung membuka `https://muse.ai` di panel kanan. |
-| **Hemat RAM (hibernasi)** | Akun yang tidak dipakai otomatis "ditidurkan" setelah 30 menit (bisa diatur). Maksimal 5 akun aktif serentak di memori (bisa diatur). |
-| **OAuth popup terisolasi** | Login via Google/Apple membuka popup pada sesi akun yang sama — aman dan tidak saling mengganggu. |
-| **Pemulihan crash per akun** | Jika satu halaman terhenti, akun lain tetap aman. Tinggal klik "Muat Ulang". |
-| **Folder, pin & pencarian** | Atur akun dalam folder, sematkan favorit di atas, cari cepat lewat kotak pencarian. |
-| **Tema Terang / Gelap / Sistem** | Ikuti preferensi Windows atau atur manual. |
+| **Dashboard-First (0 view saat start)** | Membuka Dashboard lokal terlebih dahulu tanpa memuat halaman muse.ai otomatis. Menampilkan 6 penghitung (`Total`, `READY`, `VIDEO LIMIT`, `LIMIT`, `LOGIN REQUIRED`, `WORKING`), pencarian `Ctrl+K`, dan filter `Perlu diperiksa`. |
+| **Isolasi Sesi & Keamanan** | Maksimal **20 profil** dengan partisi Chromium terpisah (`persist:profile_<id>`), Chrome Reduced UA (`Chrome/<MAJOR>.0.0.0`), kebijakan izin *default-deny*, proteksi `WebRTC disable_non_proxied_udp`, dan popup OAuth yang mempertahankan `window.opener`. |
+| **Kuota Terpisah & Statistik** | Kuota Umum dan Kuota Video dicatat terpisah, dengan prioritas `Jadwal Resmi > Estimasi (5 siklus valid, rentang ≤ 15 menit, sebaran ≤ 30 menit) > Belum diketahui`, serta tabel statistik Harian/Mingguan/Bulanan. |
+| **Giliran Video & Pemulihan (VD-01..06)** | Satu giliran video aktif terkelola pada satu waktu, pencegahan pengiriman ulang otomatis saat status ambigu (`VD-04`), serta pemulihan aman setelah crash atau shutdown tidak bersih. |
+| **Hibernasi 4 Tingkat Tanpa Jeda** | Melepas halaman menganggur segera saat diminimalkan/berpindah atau di bawah tekanan RAM/CPU (`PF-01` dengan *hysteresis* 30 detik), sambil melindungi halaman yang sedang login, unggah/unduh, menulis draf, atau menjalankan tugas bergantung halaman (`HB-01`). |
+| **Penyimpanan, Media & Cadangan** | Database SQLite WAL di `%LOCALAPPDATA%\Akun Muse\v2`, draf terlindungi DPAPI (`safeStorage`), impor media atomik dengan deduplikasi SHA-256 & penjaga ruang disk `< 15 GB` / pulih `≥ 17 GB`, serta cadangan otomatis harian (rotasi 7 salinan valid) dan ekspor terenkripsi AES-256-GCM. |
+| **Pembaruan & Migrasi Otomatis** | Seluruh pembaruan v2.x mempertahankan profil, sesi login, pengaturan, draf, dan media di `%LOCALAPPDATA%\Akun Muse\v2` (`deleteAppDataOnUninstall: false`). Profil warisan v1 (`%APPDATA%\Akun Muse\workspace-data.json`) terbawa otomatis sekali saat peluncuran perdana tanpa tombol impor manual dan tanpa mengubah berkas sumber (perlu login ulang sekali). |
+| **Privasi & Diagnostik** | Log JSONL tersaring (`PV-03`) dengan ID disamarkan SHA-256 dan pembersihan otomatis 14 hari. Tanpa telemetri bawaan. |
+| **UI Meta × muse.ai** | 6 layar (`Dashboard`, `Detail Profil`, `Muse`, `Aktivitas & Hasil`, `Statistik`, `Pengaturan & Tentang`), tema Terang/Gelap/Sistem, Bahasa Indonesia/English, dan Mode Hemat (menonaktifkan animasi nonesensial). |
 
 ---
 
@@ -24,187 +29,91 @@ Aplikasi desktop **Windows 10/11** untuk mengelola banyak akun **muse.ai** secar
 
 ### Pengguna umum
 
-1. Jalankan installer **`dist\Akun-Muse-Setup-1.0.0.exe`** → Next → Install → Finish.
-2. Buka **Akun Muse** dari Start Menu / desktop.
-3. Selesai — tidak perlu konfigurasi apa pun.
+1. Jalankan installer **`dist\Akun-Muse-Setup-2.0.0-preview.1.exe`**.
+2. Ikuti panduan instalasi (*per-user*, data aplikasi lama tidak dihapus saat uninstall).
+3. Buka **Akun Muse** dari Start Menu atau Desktop.
 
-Alternatif tanpa install: jalankan `dist\win-unpacked\Akun Muse.exe`.
+Alternatif tanpa instalasi: jalankan `dist\win-unpacked\Akun Muse.exe`.
 
-### Pengembang
+> **Catatan instalasi:** Installer ini **belum ditandatangani kode (unsigned)** dan menyertakan runtime Chromium sehingga ukurannya melebihi target ideal `NF-01` (≤ 20 MB). Jika ruang kosong volume data (`C:`) berada di bawah **15 GB**, aplikasi otomatis menampilkan peringatan dan menunda penyalinan otomatis.
 
-```powershell
-npm install        # sekali saja
-npm run dev        # jalankan dengan hot-reload
-npm run test       # unit test (Vitest)
-npm run typecheck  # cek TypeScript
-npm run build:win  # buat installer NSIS di dist/
-```
+### Lokasi Data
+
+| Jenis Data | Lokasi |
+| --- | --- |
+| Data v2 (SQLite, media, cadangan, log) | `%LOCALAPPDATA%\Akun Muse\v2\` |
+| Sumber warisan v1 (hanya-baca untuk migrasi) | `%APPDATA%\Akun Muse\workspace-data.json` |
 
 ---
 
-## 📖 Panduan Penggunaan
+## ⌨️ Pintasan Keyboard Aman (`UX-02`)
 
-### 1. Tambah akun pertama
-
-1. Di layar kosong, klik **"Tambah Akun Muse"** (atau tekan `Ctrl+N`, atau tombol **+** di kiri atas).
-2. Isi **Nama Akun** (mis. `nano`, `taspromo`). Inisial dan warna avatar terbentuk otomatis dari nama — bisa diganti manual.
-3. (Opsional) pilih **Folder** untuk mengelompokkannya.
-4. Klik **"Tambah & Buka"** → muse.ai terbuka di panel kanan.
-5. **Login seperti biasa.** Setelah itu akun tetap masuk selamanya.
-
-Ulangi langkah yang sama untuk menambah akun kedua, ketiga, dan seterusnya. Pindah antar akun cukup dengan mengklik kartu akun di sidebar.
-
-### 2. Mengenal tampilan
-
-```
-┌──────────────┬──────────────────────────────────────────────┐
-│  SIDEBAR     │  ← → ⟳ 🏠   https://muse.ai  🔍 - 100% + Zz 🌙 │  ← bilah atas
-│              ├──────────────────────────────────────────────┤
-│  [ + ] [📁+] │                                              │
-│  🔍 Cari...  │                                              │
-│  ──────────  │           HALAMAN muse.ai                     │
-│  ● nano      │           (akun yang sedang aktif)            │
-│  Zz taspromo │                                              │
-│  📁 Kantor   │                                              │
-│  📁 Pribadi  │                                              │
-│  ──────────  │                                              │
-│  1 aktif ⚙  │                                              │
-└──────────────┴──────────────────────────────────────────────┘
-```
-
-**Sidebar (kiri):**
-- **+** — tambah akun baru · **📁+** — buat folder baru · **kotak cari** — cari akun berdasar nama.
-- **Kartu akun** — klik untuk berpindah akun. Klik kanan (atau tombol **⋮**) untuk menu lengkap.
-- Indikator status pada kartu:
-  - 🟢 **titik hijau** — akun sedang aktif/dibuka.
-  - **Zz** — akun tidur, RAM dibebaskan. Klik kartu untuk membangunkan.
-  - 🔴 **titik merah** — halaman terhenti (crash), klik untuk muat ulang.
-- **Bawah kiri** — jumlah akun aktif/tidur · **⚙** — buka Pengaturan.
-
-**Bilah atas:**
-| Tombol | Fungsi |
-| --- | --- |
-| `▤` | Lipat/bentangkan sidebar |
-| `←` `→` | Kembali / maju dalam riwayat halaman |
-| `⟳` | Muat ulang halaman |
-| `🏠` | Kembali ke beranda muse.ai |
-| `muse.ai 🔒` | URL aktif (kunci = HTTPS aman); ikon salin untuk menyalin URL |
-| `− 100% +` | Perkecil / perbesar tampilan halaman |
-| `Zz` | Tidurkan semua akun lain sekaligus |
-| `🌙 / ☀` | Ganti tema gelap/terang |
-
-### 3. Menu klik kanan pada akun
-
-| Menu | Fungsi |
-| --- | --- |
-| **Muat Ulang** | Refresh biasa (`Ctrl+R`) |
-| **Muat Ulang Keras** | Refresh + bersihkan cache halaman |
-| **Tidurkan Akun** | Bebaskan RAM akun ini (login tetap tersimpan) |
-| **Bersihkan Cache Saja** | Hapus cache **tanpa logout** — berguna bila halaman terasa lambat/berat |
-| **Pin ke Atas** | Sematkan akun di bagian atas sidebar |
-| **Edit Profil** | Ganti nama, avatar, warna, atau folder |
-| **Pindah Folder** | Pindahkan akun ke folder lain / keluar dari folder |
-| **Hapus Profil** | Hapus akun **beserta seluruh sesi & datanya** — harus login ulang jika ditambah lagi |
-
-### 4. Mengelola folder
-
-- **Buat folder**: klik ikon **📁+** di sidebar, beri nama.
-- **Pindahkan akun**: klik kanan akun → **Pindah Folder** → pilih folder tujuan.
-- **Lipat/bentangkan**: klik nama folder.
-- **Menu folder** (tombol **⋯** di samping namanya): tambah akun di folder itu, ganti nama, atau hapus folder.
-- Menghapus folder **tidak** menghapus akun di dalamnya — akun otomatis pindah ke daftar utama.
-
-### 5. Pengaturan (⚙)
-
-| Pengaturan | Default | Keterangan |
-| --- | --- | --- |
-| **Tema** | Sistem | Terang / Gelap / ikuti Windows |
-| **Tidurkan otomatis setelah diam** | 30 menit | Akun yang tidak dibuka selama ini ditidurkan otomatis |
-| **Maks. akun aktif serentak** | 5 | Jika membuka lebih banyak, akun paling lama tidak dipakai otomatis ditidurkan (LRU) |
-| **URL Layanan** | `https://muse.ai` | Hanya-baca |
-
-### 6. Pintasan keyboard
+Pintasan dinonaktifkan ketika fokus berada di kolom teks halaman Muse agar tidak mengganggu pengetikan.
 
 | Pintasan | Fungsi |
 | --- | --- |
 | `Ctrl + N` | Tambah akun baru |
-| `Ctrl + 1` … `Ctrl + 9` | Pindah cepat ke akun urutan ke-1 s.d. ke-9 |
-| `Ctrl + B` | Mode sidebar ringkas (hanya ikon) / normal |
-| `Ctrl + R` | Muat ulang halaman aktif |
-| `Ctrl + Shift + R` | Muat ulang keras |
-| `Ctrl + Shift + H` | Tidurkan semua akun lain |
-
-### 7. Jika terjadi masalah
-
-- **Halaman terhenti** → muncul overlay *"Halaman terhenti"* dengan tombol **"Klik untuk muat ulang"**. Akun lain tidak terpengaruh.
-- **Halaman lambat/berat** → klik kanan akun → **Bersihkan Cache Saja** (login tetap aman).
-- **Login hilang di satu akun** → cek apakah profilnya terhapus; hapus profil memang menghapus sesinya.
-- **Data aplikasi** tersimpan di `%APPDATA%\Akun Muse\workspace-data.json` — salin folder ini untuk backup, atau hapus untuk reset penuh.
-
-> ⚠️ **Tips penting:** jangan login akun muse.ai yang *sama* di dua profil berbeda — gunakan satu profil per akun agar sesinya tidak saling menimpa.
+| `Ctrl + K` | Fokus pencarian alias di Dashboard |
+| `Ctrl + PageUp` / `Ctrl + PageDown` | Pindah profil sebelumnya / berikutnya |
+| `Ctrl + R` | Muat ulang halaman aktif (dengan konfirmasi risiko bila ada draf/tugas) |
 
 ---
 
-## ⌨️ Untuk Pengembang
-
-### Struktur proyek
+## 🛠️ Struktur Proyek
 
 ```text
-docs/                PRD (dokumen kebutuhan produk)
-resources/           aset ikon aplikasi (icon.png)
-scripts/             smoke test end-to-end (electron + esbuild)
+docs/
+  r0-evaluation.md            Evaluasi teknis R0, benchmark perangkat nyata & matriks K1–K6
+  acceptance-report.md        Pemetaan hasil verifikasi T01–T30 & batasan rilis pratinjau
+resources/
+  icon.png                    Ikon aplikasi 256×256
 src/
-  shared/            types, skema Zod, konstanta, dan kebijakan URL (url-policy.ts)
-  main/              proses utama Electron:
-    index.ts         entry point, single-instance lock, lifecycle, menu app
-    store-manager.ts penyimpanan JSON atomic write + auto-recovery
-    session-manager.ts partisi sesi terisolasi, Clean UA, pembersihan cache/partisi
-    popup-manager.ts manajemen popup OAuth per profil & validasi tautan eksternal
-    view-manager.ts  pool WebContentsView, bounds sync, overlay bridge, shortcuts
-    hibernate-manager.ts timer auto-hibernate & LRU active pool cap
-    context-menu.ts  builder menu konteks native Electron (profil & folder)
-    ipc-handlers.ts  registrasi kanal IPC tervalidasi Zod
-    window-manager.ts konfigurasi BrowserWindow utama
-  preload/           contextBridge API window.akunMuse (contextIsolation + sandbox)
+  shared/                     constants, types, schemas (Zod), quota-engine, i18n,
+                              capabilities (K1–K6), context-continuation, url-policy
+  main/
+    index.ts                  Entry point (setPath sebelum single-instance lock, Dashboard-first)
+    db/database.ts            SQLite WAL via node:sqlite (Node 24 bawaan Electron 45)
+    core/                     crypto-helper, logger, resource-monitor, backup-manager,
+                              migration-manager, media-manager, notification-manager,
+                              hibernation-policy
+    session-manager.ts        Partisi persist:profile_<id>, Reduced Chrome UA, permissions, downloads
+    popup-manager.ts          Popup OAuth terisolasi per profil
+    view-manager.ts           Pool WebContentsView, 4-tier hibernation, WebRTC policy, shortcuts
+    window-manager.ts         BrowserWindow, persistensi bounds, guard close & minimize
+    context-menu.ts           Menu konteks native Electron
+    ipc-handlers.ts           Handler IPC tervalidasi Zod
+  preload/
+    index.ts                  contextBridge aman (window.akunMuse)
   renderer/src/
-    components/      Sidebar, ProfileCard, TopControlStrip, EmptyState,
-                     SleepingState, CrashRecoveryOverlay
-      modals/        Modal, ProfileModal, FolderModal, SettingsModal, ConfirmModals
-    hooks/           useRelativeTime, useShortcuts, useViewportSync
-    store/           store Zustand (useAppStore)
-    utils/           helper urutan profil (profileOrder)
-tests/               unit test: store-manager, session-manager, hibernate-manager, url-policy
+    components/               Sidebar, TopControlStrip, ProfileIcon, BrandMark,
+                              CrashRecoveryOverlay, DbRecoveryScreen
+      modals/                 Profile, Delete, RecordObservation, Job/Ambiguous/Reload,
+                              ContinueContext, BackupRestore, ExitConfirm
+    views/                    DashboardView, ProfileDetailView, ActivityResultsView,
+                              StatisticsView, SettingsView
+    hooks/                    useShortcuts, useViewportSync
+    store/                    Zustand store (useAppStore)
+tests/                        6 file unit/integrasi Vitest (41 pengujian)
 ```
 
-### Skrip npm
+---
 
-| Perintah | Keterangan |
-| --- | --- |
-| `npm run dev` | Mode pengembangan (electron-vite, hot reload) |
-| `npm run typecheck` | TypeScript strict check (termasuk `tests/` dan `scripts/`) |
-| `npm run test` | Unit test (Vitest) |
-| `npm run check` | Jalankan `typecheck` + `test` sekaligus |
-| `npm run clean` | Hapus direktori hasil build (`out/` dan `dist/`) |
-| `npm run build` | Build produksi main/preload/renderer |
-| `npm run build:win` | Typecheck + build + installer NSIS `dist/Akun-Muse-Setup-<versi>.exe` |
-
-### Smoke test manual
+## 💻 Perintah Pengembangan
 
 ```powershell
-npx.cmd esbuild scripts/smoke-main.ts --bundle --platform=node --format=cjs `
-  --external:electron --outfile=out/smoke/smoke-main.js
-node_modules\electron\dist\electron.exe out\smoke\smoke-main.js
+npm.cmd install        # pasang dependensi
+npm.cmd run dev        # jalankan dengan hot reload
+npm.cmd run typecheck  # cek TypeScript (tsc --noEmit)
+npm.cmd run test       # jalankan Vitest (41 pengujian)
+npm.cmd run check      # typecheck + test
+npm.cmd run build      # build produksi main/preload/renderer
+npm.cmd run build:win  # typecheck + build + installer NSIS x64 di dist/
 ```
 
-### Catatan teknis
+---
 
-- **Penyimpanan**: JSON atomic write (tulis ke file sementara → fsync → rename) — tanpa SQLite, tanpa dependensi native C++ (zero `node-gyp`). File korup otomatis dipulihkan ke `workspace-data.corrupt.<waktu>.json`.
-- **Keamanan renderer**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, CSP ketat di `index.html`, dan validasi protokol `https:`/`http:`/`mailto:` sebelum `shell.openExternal`.
-- **User-Agent bersih & OAuth popup**: token `Electron/x.y.z` dan nama app dihapus di `app.userAgentFallback` maupun sesi partisi; popup OAuth dibuka dengan `action: 'allow'` agar `window.opener` tetap terhubung dalam sesi profil yang sama.
-- **Z-order & pintasan**: menu konteks profil/folder memakai menu native Electron (`Menu.popup()`), notifikasi toast tampil inline di bilah atas, menu aplikasi bawaan dimatikan (`Menu.setApplicationMenu(null)`), dan pintasan aplikasi juga ditangkap melalui `before-input-event` di dalam `WebContentsView`.
-- **Hapus profil**: view & popup ditutup → storage (termasuk `serviceworkers`) dibersihkan → direktori partisi dihapus (dengan retry di latar belakang untuk file yang masih dipegang Windows; sisa disapu saat aplikasi dibuka berikutnya).
-- **Single instance lock**: hanya satu jendela yang boleh berjalan agar file JSON tidak ditulis bersamaan (`app.setPath('userData', ...)` diset sebelum lock diambil).
+## Catatan Keamanan & Privasi
 
-## 📄 Lisensi
-
-MIT
+- **Jangan login akun muse.ai yang sama pada dua profil berbeda.** Gunakan satu profil per akun.
+- Aplikasi **tidak** menyimpan atau mencadangkan cookie/token login ke dalam file backup maupun log.
+- `contextIsolation: true`, `nodeIntegration: false`, dan `sandbox: true` aktif untuk seluruh jendela dan `WebContentsView`.

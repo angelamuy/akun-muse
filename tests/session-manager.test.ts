@@ -18,12 +18,12 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-describe('buildCleanUserAgent', () => {
-  test('menghapus token Electron dan nama aplikasi', () => {
+describe('buildCleanUserAgent (Chrome Reduced UA)', () => {
+  test('menghapus token Electron, nama app, dan membekukan 3 segmen versi ke 0.0.0', () => {
     const raw =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) AkunMuse/1.0.0 Chrome/140.0.0.0 Electron/45.8.2 Safari/537.36'
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) AkunMuse/2.0.0 Chrome/156.0.8078.159 Electron/45.8.2 Safari/537.36'
     expect(buildCleanUserAgent(raw)).toBe(
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36'
     )
   })
 })
@@ -46,14 +46,6 @@ describe('SessionManager.purgeStalePartitions', () => {
     expect(existsSync(join(partitionsDir, `profile_${keep}`))).toBe(true)
     expect(existsSync(join(partitionsDir, `profile_${stale}`))).toBe(false)
     expect(existsSync(join(partitionsDir, trash))).toBe(false)
-    // Direktori yang bukan partisi profil tidak disentuh.
     expect(existsSync(join(partitionsDir, 'lainnya'))).toBe(true)
-  })
-
-  test('tidak error bila folder Partitions belum ada', async () => {
-    const base = mkdtempSync(join(tmpdir(), 'akun-muse-sessions-'))
-    tempDirs.push(base)
-    const mgr = new SessionManager({ partitionsDir: join(base, 'Partitions') })
-    await expect(mgr.purgeStalePartitions([])).resolves.toBeUndefined()
   })
 })

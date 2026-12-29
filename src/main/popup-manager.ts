@@ -16,6 +16,7 @@ function safeOpenExternal(rawUrl: string): void {
 
 export interface PopupManagerDeps {
   getWindow: () => BrowserWindow | null
+  onPopupCountChange?: (profileId: string, count: number) => void
 }
 
 /**
@@ -28,6 +29,10 @@ export class PopupManager {
 
   constructor(deps: PopupManagerDeps) {
     this.deps = deps
+  }
+
+  getPopupCount(profileId: string): number {
+    return this.popups.get(profileId)?.size ?? 0
   }
 
   createWindowOpenHandler(url: string): WindowOpenHandlerResponse {
@@ -51,6 +56,7 @@ export class PopupManager {
       this.popups.set(profileId, set)
     }
     set.add(popup)
+    this.deps.onPopupCountChange?.(profileId, set.size)
 
     popup.webContents.on('will-navigate', (event, nextUrl) => {
       if (!isHttpOrBlankUrl(nextUrl)) {
@@ -58,7 +64,6 @@ export class PopupManager {
       }
     })
 
-    // Popup OAuth boleh membuka popup turunan (mis. pemilih akun) dengan kebijakan yang sama.
     popup.webContents.setWindowOpenHandler(({ url: nextUrl }) => this.createWindowOpenHandler(nextUrl))
     popup.webContents.on('did-create-window', (nestedPopup) => {
       this.attach(profileId, nestedPopup, ses)
@@ -68,7 +73,9 @@ export class PopupManager {
       const current = this.popups.get(profileId)
       if (!current) return
       current.delete(popup)
-      if (current.size === 0) this.popups.delete(profileId)
+      const count = current.size
+      if (count === 0) this.popups.delete(profileId)
+      this.deps.onPopupCountChange?.(profileId, count)
     })
   }
 
@@ -79,6 +86,7 @@ export class PopupManager {
     for (const popup of [...set]) {
       if (!popup.isDestroyed()) popup.destroy()
     }
+    this.deps.onPopupCountChange?.(profileId, 0)
   }
 
   destroyAll(): void {

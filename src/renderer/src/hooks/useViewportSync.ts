@@ -10,12 +10,12 @@ function roundBounds(el: HTMLElement): { x: number; y: number; width: number; he
   }
 }
 
-/**
- * Sinkronisasi bounds viewport DOM `#muse-viewport` ke WebContentsView di Main
- * lewat ResizeObserver + scroll/resize window.
- */
-export function useViewportSync(ref: RefObject<HTMLElement | null>): void {
+export function useViewportSync(ref: RefObject<HTMLElement | null>, active: boolean): void {
   useEffect(() => {
+    if (!active) {
+      void window.akunMuse.view.syncBounds(null).catch(() => undefined)
+      return
+    }
     const el = ref.current
     if (!el) return
 
@@ -27,7 +27,7 @@ export function useViewportSync(ref: RefObject<HTMLElement | null>): void {
       const key = `${b.x},${b.y},${b.width},${b.height}`
       if (key === last) return
       last = key
-      void window.akunMuse.view.syncBounds(b)
+      void window.akunMuse.view.syncBounds(b).catch(() => undefined)
     }
     const schedule = (): void => {
       if (raf) return
@@ -37,7 +37,6 @@ export function useViewportSync(ref: RefObject<HTMLElement | null>): void {
     const ro = new ResizeObserver(schedule)
     ro.observe(el)
     window.addEventListener('resize', schedule)
-    // Layout bisa bergeser tanpa resize elemen (mis. saat mount awal).
     schedule()
 
     return () => {
@@ -45,5 +44,5 @@ export function useViewportSync(ref: RefObject<HTMLElement | null>): void {
       window.removeEventListener('resize', schedule)
       if (raf) cancelAnimationFrame(raf)
     }
-  }, [ref])
+  }, [ref, active])
 }

@@ -1,6 +1,6 @@
 {
   "name": "akun-muse",
-  "version": "1.0.0",
+  "version": "2.0.0-preview.1",
   "description": "Akun Muse — ruang kerja multi-account terisolasi untuk muse.ai (Windows 10/11)",
   "main": "./out/main/index.js",
   "author": "Akun Muse",

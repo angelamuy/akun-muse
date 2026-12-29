@@ -1,23 +1,30 @@
 import { create } from 'zustand'
-import { createDefaultWorkspace } from '../../../shared/schemas'
+import { buildCapabilityMatrix } from '../../../shared/capabilities'
+import { APP_VERSION, DISK_RECOVER_BYTES, DISK_WARN_BYTES } from '../../../shared/constants'
+import { createDefaultSettings } from '../../../shared/schemas'
 import type {
+  AppScreen,
   AppSettings,
-  Folder,
-  Profile,
-  RuntimeMap,
+  DashboardFilter,
+  ExitRiskItem,
+  ProfileRuntimeStatus,
+  QuotaType,
+  ResourceMetrics,
   UiCommand,
-  WorkspaceData
+  WorkspaceSnapshot
 } from '../../../shared/types'
-import { getOrderedProfiles } from '../utils/profileOrder'
 
 export type ModalState =
-  | { type: 'profile'; mode: 'create'; folderId: string | null }
+  | { type: 'profile'; mode: 'create' }
   | { type: 'profile'; mode: 'edit'; profileId: string }
-  | { type: 'folder'; mode: 'create' }
-  | { type: 'folder'; mode: 'edit'; folderId: string }
-  | { type: 'settings' }
-  | { type: 'confirm-delete-profile'; profileId: string }
-  | { type: 'confirm-delete-folder'; folderId: string }
+  | { type: 'delete-profile'; profileId: string }
+  | { type: 'record-observation'; profileId: string; quotaType: QuotaType }
+  | { type: 'start-job'; profileId: string }
+  | { type: 'ambiguous-job'; jobId: string }
+  | { type: 'continue-context'; sourceProfileId: string }
+  | { type: 'backup-restore'; backupId?: string }
+  | { type: 'exit-confirm'; risks: ExitRiskItem[] }
+  | { type: 'reload-confirm'; profileId: string; reasons: string[] }
   | null
 
 export interface ToastState {
@@ -26,234 +33,264 @@ export interface ToastState {
   tone: 'info' | 'success' | 'error'
 }
 
-interface AppState {
-  ready: boolean
-  data: WorkspaceData
-  runtime: RuntimeMap
-  activeProfileId: string | null
-  search: string
-  modal: ModalState
-  toast: ToastState | null
-  /** Snapshot latar belakang saat overlay aktif (data URL gambar blur). */
-  overlaySnapshot: string | null
-  /** Tema efektif yang sedang dipakai (hasil resolusi 'system'). */
-  isDark: boolean
-
-  init: () => Promise<void>
-  setSearch: (q: string) => void
-  setModal: (modal: ModalState) => void
-  showToast: (message: string, tone?: ToastState['tone']) => void
-  setOverlaySnapshot: (url: string | null) => void
-  setIsDark: (isDark: boolean) => void
-
-  // Aksi yang memanggil IPC
-  activateProfile: (profileId: string) => Promise<void>
-  createProfile: (input: { name: string; avatarText: string; avatarColor: string; folderId: string | null }) => Promise<Profile>
-  updateProfile: (id: string, patch: Partial<Pick<Profile, 'name' | 'avatarText' | 'avatarColor' | 'folderId' | 'isPinned' | 'sortOrder'>>) => Promise<void>
-  deleteProfile: (id: string) => Promise<void>
-  showProfileContextMenu: (id: string) => Promise<void>
-  hibernateAllInactive: () => Promise<void>
-  createFolder: (name: string) => Promise<Folder>
-  updateFolder: (id: string, patch: Partial<Pick<Folder, 'name' | 'isCollapsed' | 'sortOrder'>>) => Promise<void>
-  deleteFolder: (id: string) => Promise<void>
-  showFolderContextMenu: (id: string) => Promise<void>
-  updateSettings: (patch: Partial<AppSettings>) => Promise<void>
-  toggleTheme: () => Promise<void>
-  toggleSidebarCompact: () => Promise<void>
+const EMPTY_SNAPSHOT: WorkspaceSnapshot = {
+  appVersion: APP_VERSION,
+  isPreviewRelease: true,
+  settings: createDefaultSettings(),
+  profiles: [],
+  observations: [],
+  transitions: [],
+  jobs: [],
+  drafts: [],
+  media: [],
+  activities: [],
+  backups: [],
+  runtime: {},
+  metrics: {
+    pressure: 'normal',
+    systemFreeRamGiB: 0,
+    systemTotalRamGiB: 0,
+    systemCpuPct: 0,
+    appRamMB: 0,
+    appCpuPct: 0,
+    diskFreeBytes: null,
+    diskWarningActive: false,
+    online: true,
+    sampledAtUtc: Date.now(),
+    estimatedPageCostMB: 220,
+    livePageCount: 0,
+    protectedPageCount: 0
+  },
+  capabilities: buildCapabilityMatrix(),
+  recovery: {
+    dbCorrupted: false,
+    corruptReason: null,
+    hadUncleanShutdown: false,
+    uncertainJobsCount: 0,
+    interruptedDownloadsCount: 0,
+    loginRequiredCount: 0,
+    lastVerifiedBackup: null
+  },
+  storage: {
+    dataRoot: '',
+    dbPath: '',
+    mediaDir: '',
+    backupsDir: '',
+    logsDir: '',
+    diskFreeBytes: null,
+    diskWarnBytes: DISK_WARN_BYTES,
+    diskRecoverBytes: DISK_RECOVER_BYTES
+  }
 }
 
+interface AppState {
+  ready: boolean
+  snap: WorkspaceSnapshot
+  screen: AppScreen
+  selectedProfileId: string | null
+  activityTab: 'jobs' | 'results' | 'drafts' | 'notifications'
+  dashboardFilter: DashboardFilter
+  searchQuery: string
+  searchFocusTick: number
+  modal: ModalState
+  toast: ToastState | null
+  isDark: boolean
+  deferredNotice: { profileId: string; reason: string } | null
+
+  init: () => Promise<void>
+  refresh: () => Promise<void>
+  navigate: (screen: AppScreen, opts?: { profileId?: string; tab?: AppState['activityTab']; openMuse?: boolean; targetUrl?: string }) => Promise<void>
+  openProfileInMuse: (profileId: string, targetUrl?: string) => Promise<void>
+  setDashboardFilter: (filter: DashboardFilter) => void
+  setSearchQuery: (q: string) => void
+  triggerSearchFocus: () => void
+  setActivityTab: (tab: AppState['activityTab']) => void
+  setModal: (modal: ModalState) => void
+  clearDeferredNotice: () => void
+  showToast: (message: string, tone?: ToastState['tone']) => void
+  setIsDark: (dark: boolean) => void
+  updateSettings: (patch: Partial<AppSettings>) => Promise<void>
+  cycleProfile: (dir: 1 | -1) => void
+}
+
+let listenersBound = false
 let toastSeq = 0
 let toastTimer: ReturnType<typeof setTimeout> | null = null
-let listenersBound = false
 
 const api = (): typeof window.akunMuse => window.akunMuse
+
+export function errorMessage(err: unknown): string {
+  if (err instanceof Error) {
+    const m = err.message.match(/Error: (.*)$/)
+    return m ? m[1] : err.message
+  }
+  return String(err)
+}
 
 function handleUiCommand(cmd: UiCommand, get: () => AppState): void {
   const s = get()
   switch (cmd.type) {
+    case 'navigate':
+      void s.navigate(cmd.screen, {
+        profileId: cmd.profileId,
+        tab: cmd.focusTab as AppState['activityTab'] | undefined,
+        openMuse: cmd.screen === 'muse'
+      })
+      break
     case 'open-profile-modal':
       s.setModal(
         cmd.mode === 'create'
-          ? { type: 'profile', mode: 'create', folderId: cmd.folderId }
+          ? { type: 'profile', mode: 'create' }
           : { type: 'profile', mode: 'edit', profileId: cmd.profileId }
       )
       break
-    case 'open-folder-modal':
-      s.setModal(
-        cmd.mode === 'create'
-          ? { type: 'folder', mode: 'create' }
-          : { type: 'folder', mode: 'edit', folderId: cmd.folderId }
-      )
-      break
     case 'open-delete-profile':
-      s.setModal({ type: 'confirm-delete-profile', profileId: cmd.profileId })
+      s.setModal({ type: 'delete-profile', profileId: cmd.profileId })
       break
-    case 'open-delete-folder':
-      s.setModal({ type: 'confirm-delete-folder', folderId: cmd.folderId })
+    case 'open-record-observation':
+      s.setModal({ type: 'record-observation', profileId: cmd.profileId, quotaType: cmd.quotaType })
+      break
+    case 'open-exit-confirm':
+      s.setModal({ type: 'exit-confirm', risks: cmd.risks })
+      break
+    case 'open-reload-confirm':
+      s.setModal({ type: 'reload-confirm', profileId: cmd.profileId, reasons: cmd.reasons })
       break
     case 'toast':
       s.showToast(cmd.message, cmd.tone)
       break
-    case 'shortcut-switch-index': {
+    case 'shortcut-search':
       if (s.modal !== null) return
-      const id = getOrderedProfiles(s.data)[cmd.index]
-      if (id) void s.activateProfile(id)
+      s.triggerSearchFocus()
       break
-    }
-    case 'shortcut-toggle-sidebar':
+    case 'shortcut-cycle-profile':
       if (s.modal !== null) return
-      void s.toggleSidebarCompact()
+      s.cycleProfile(cmd.direction)
       break
-    case 'shortcut-hibernate-all-inactive':
-      if (s.modal !== null) return
-      void s.hibernateAllInactive()
+    case 'page-deferred':
+      useAppStore.setState({ deferredNotice: { profileId: cmd.profileId, reason: cmd.reason } })
       break
   }
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
   ready: false,
-  data: createDefaultWorkspace(),
-  runtime: {},
-  activeProfileId: null,
-  search: '',
+  snap: EMPTY_SNAPSHOT,
+  screen: 'dashboard',
+  selectedProfileId: null,
+  activityTab: 'jobs',
+  dashboardFilter: 'all',
+  searchQuery: '',
+  searchFocusTick: 0,
   modal: null,
   toast: null,
-  overlaySnapshot: null,
   isDark: false,
+  deferredNotice: null,
 
   init: async () => {
     if (!listenersBound) {
       listenersBound = true
-      api().events.onWorkspaceChanged((data) => {
-        set((s) => {
-          const validIds = new Set(data.profiles.map((p) => p.id))
-          const nextRuntime: RuntimeMap = {}
-          for (const [id, status] of Object.entries(s.runtime)) {
-            if (validIds.has(id)) nextRuntime[id] = status
-          }
-          const activeStillExists = s.activeProfileId !== null && validIds.has(s.activeProfileId)
-          return {
-            data,
-            runtime: nextRuntime,
-            activeProfileId: activeStillExists ? s.activeProfileId : data.lastActiveProfileId
-          }
-        })
+      api().events.onSnapshotChanged(() => {
+        void get().refresh()
       })
-      api().events.onRuntimeUpdate(({ profileId, status }) => {
-        set((s) => {
-          if (s.ready && !s.data.profiles.some((p) => p.id === profileId)) return s
-          return { runtime: { ...s.runtime, [profileId]: status } }
-        })
+      api().events.onRuntimeUpdate(({ profileId, status }: { profileId: string; status: ProfileRuntimeStatus }) => {
+        set((s) => ({
+          snap: {
+            ...s.snap,
+            runtime: { ...s.snap.runtime, [profileId]: status }
+          }
+        }))
+      })
+      api().events.onMetricsUpdate((metrics: ResourceMetrics) => {
+        set((s) => ({ snap: { ...s.snap, metrics } }))
       })
       api().events.onUiCommand((cmd) => {
         handleUiCommand(cmd, get)
       })
     }
-
-    const snap = await api().workspace.getAll()
-    set((s) => {
-      const validIds = new Set(snap.data.profiles.map((p) => p.id))
-      const mergedRuntime: RuntimeMap = { ...snap.runtime }
-      for (const [id, status] of Object.entries(s.runtime)) {
-        if (validIds.has(id) && !(id in mergedRuntime)) mergedRuntime[id] = status
-      }
-      return {
-        ready: true,
-        data: snap.data,
-        runtime: mergedRuntime,
-        activeProfileId: snap.data.lastActiveProfileId
-      }
-    })
+    const snap = await api().workspace.getSnapshot()
+    set({ ready: true, snap })
   },
 
-  setSearch: (search) => set({ search }),
+  refresh: async () => {
+    try {
+      const snap = await api().workspace.getSnapshot()
+      set((s) => {
+        const stillExists =
+          s.selectedProfileId !== null && snap.profiles.some((p) => p.id === s.selectedProfileId)
+        return {
+          snap,
+          selectedProfileId: stillExists ? s.selectedProfileId : null,
+          screen: !stillExists && (s.screen === 'muse' || s.screen === 'profile-detail') ? 'dashboard' : s.screen
+        }
+      })
+    } catch {
+      // ignore transient errors
+    }
+  },
+
+  navigate: async (screen, opts) => {
+    if (screen === 'muse' && opts?.profileId) {
+      await get().openProfileInMuse(opts.profileId, opts.targetUrl)
+      return
+    }
+    // HB-01: Saat meninggalkan halaman Muse menuju Dashboard / layar lain, sembunyikan dan evaluasi hibernasi aman!
+    if (get().screen === 'muse' && screen !== 'muse') {
+      await api().view.hideActive().catch(() => undefined)
+    }
+    set((s) => ({
+      screen,
+      selectedProfileId: opts?.profileId ?? s.selectedProfileId,
+      activityTab: opts?.tab ?? s.activityTab,
+      deferredNotice: null
+    }))
+  },
+
+  openProfileInMuse: async (profileId, targetUrl) => {
+    const res = await api().view.openProfile(profileId, targetUrl ? { targetUrl } : undefined)
+    if (res.deferred) {
+      set({ deferredNotice: { profileId, reason: res.reason ?? 'Sumber daya sistem sedang terbatas.' } })
+      get().showToast(res.reason ?? 'Pembukaan halaman tambahan ditunda untuk melindungi pekerjaan.', 'info')
+      return
+    }
+    if (res.opened) {
+      set({ screen: 'muse', selectedProfileId: profileId, deferredNotice: null })
+    }
+  },
+
+  setDashboardFilter: (dashboardFilter) => set({ dashboardFilter }),
+  setSearchQuery: (searchQuery) => set({ searchQuery }),
+  triggerSearchFocus: () => {
+    if (get().screen !== 'dashboard') {
+      void get().navigate('dashboard')
+    }
+    set((s) => ({ searchFocusTick: s.searchFocusTick + 1 }))
+  },
+  setActivityTab: (activityTab) => set({ activityTab }),
   setModal: (modal) => set({ modal }),
+  clearDeferredNotice: () => set({ deferredNotice: null }),
   showToast: (message, tone = 'info') => {
     if (toastTimer) clearTimeout(toastTimer)
     const id = ++toastSeq
     set({ toast: { id, message, tone } })
     toastTimer = setTimeout(() => {
       if (get().toast?.id === id) set({ toast: null })
-    }, 3200)
+    }, 3600)
   },
-  setOverlaySnapshot: (overlaySnapshot) => set({ overlaySnapshot }),
   setIsDark: (isDark) => set({ isDark }),
 
-  activateProfile: async (profileId) => {
-    const prev = get().activeProfileId
-    set({ activeProfileId: profileId })
-    try {
-      await api().view.activate(profileId)
-    } catch (err) {
-      set({ activeProfileId: prev })
-      get().showToast(errorMessage(err), 'error')
-    }
-  },
-
-  createProfile: async (input) => {
-    const profile = await api().profiles.create(input)
-    set({ activeProfileId: profile.id })
-    return profile
-  },
-
-  updateProfile: async (id, patch) => {
-    await api().profiles.update(id, patch)
-  },
-
-  deleteProfile: async (id) => {
-    await api().profiles.delete(id)
-  },
-
-  showProfileContextMenu: async (id) => {
-    await api().profiles.showContextMenu(id)
-  },
-
-  hibernateAllInactive: async () => {
-    const { count } = await api().view.hibernateAllInactive()
-    get().showToast(
-      count > 0 ? `${count} akun ditidurkan — RAM dibebaskan` : 'Tidak ada akun lain yang sedang hidup',
-      'success'
-    )
-  },
-
-  createFolder: async (name) => {
-    const folder = await api().folders.create(name)
-    return folder
-  },
-
-  updateFolder: async (id, patch) => {
-    await api().folders.update(id, patch)
-  },
-
-  deleteFolder: async (id) => {
-    await api().folders.delete(id)
-  },
-
-  showFolderContextMenu: async (id) => {
-    await api().folders.showContextMenu(id)
-  },
-
   updateSettings: async (patch) => {
-    await api().workspace.updateSettings(patch)
+    const next = await api().workspace.updateSettings(patch)
+    set((s) => ({ snap: { ...s.snap, settings: next } }))
   },
 
-  toggleTheme: async () => {
-    const next: AppSettings['theme'] = get().isDark ? 'light' : 'dark'
-    await api().workspace.updateSettings({ theme: next })
-  },
-
-  toggleSidebarCompact: async () => {
-    const compact = get().data.settings.sidebarCompact
-    await api().workspace.updateSettings({ sidebarCompact: !compact })
+  cycleProfile: (dir) => {
+    const { snap, selectedProfileId, screen } = get()
+    if (snap.profiles.length === 0) return
+    const idx = snap.profiles.findIndex((p) => p.id === selectedProfileId)
+    const nextIdx = idx < 0 ? 0 : (idx + dir + snap.profiles.length) % snap.profiles.length
+    const target = snap.profiles[nextIdx]
+    if (screen === 'muse') void get().openProfileInMuse(target.id)
+    else set({ selectedProfileId: target.id, screen: 'profile-detail' })
   }
 }))
-
-export function errorMessage(err: unknown): string {
-  if (err instanceof Error) {
-    // Electron membungkus pesan IPC: "Error invoking remote method 'x': Error: pesan"
-    const m = err.message.match(/Error: (.*)$/)
-    return m ? m[1] : err.message
-  }
-  return String(err)
-}

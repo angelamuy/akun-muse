@@ -1,54 +1,36 @@
 import { useEffect } from 'react'
 import { useAppStore } from '../store/useAppStore'
-import { getOrderedProfiles } from '../utils/profileOrder'
 
-/** Pintasan keyboard Windows sesuai PRD. */
+/**
+ * UX-02: Pintasan keyboard aplikasi.
+ * Nilai awal: Ctrl+N (tambah profil), Ctrl+K (pencarian), Ctrl+PageUp/PageDown (berpindah profil).
+ * Tidak mengambil alih pintasan penulisan saat fokus di kolom input/textarea.
+ */
 export function useShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       const ctrl = e.ctrlKey || e.metaKey
-      if (!ctrl) return
+      if (!ctrl || e.altKey || e.shiftKey) return
       const s = useAppStore.getState()
       if (s.modal !== null) return
+
       const key = e.key.toLowerCase()
-
-      // Ctrl + 1..9 → pindah cepat ke akun urutan 1–9
-      if (!e.shiftKey && !e.altKey && key >= '1' && key <= '9') {
-        const idx = Number(key) - 1
-        const ids = getOrderedProfiles(s.data)
-        const id = ids[idx]
-        if (id) {
-          e.preventDefault()
-          void s.activateProfile(id)
+      if (key === 'n') {
+        e.preventDefault()
+        if (s.snap.profiles.length < 20) {
+          s.setModal({ type: 'profile', mode: 'create' })
+        } else {
+          s.showToast('Batas maksimal 20 profil tercapai.', 'error')
         }
-        return
-      }
-
-      if (e.altKey) return
-
-      switch (key) {
-        case 'n':
-          if (!e.shiftKey) {
-            e.preventDefault()
-            s.setModal({ type: 'profile', mode: 'create', folderId: null })
-          }
-          break
-        case 'b':
-          if (!e.shiftKey) {
-            e.preventDefault()
-            void s.toggleSidebarCompact()
-          }
-          break
-        case 'r':
-          e.preventDefault()
-          void window.akunMuse.view.navigate(e.shiftKey ? 'hard-reload' : 'reload')
-          break
-        case 'h':
-          if (e.shiftKey) {
-            e.preventDefault()
-            void s.hibernateAllInactive()
-          }
-          break
+      } else if (key === 'k') {
+        e.preventDefault()
+        s.triggerSearchFocus()
+      } else if (key === 'pageup') {
+        e.preventDefault()
+        s.cycleProfile(-1)
+      } else if (key === 'pagedown') {
+        e.preventDefault()
+        s.cycleProfile(1)
       }
     }
     window.addEventListener('keydown', onKeyDown)
