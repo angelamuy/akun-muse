@@ -9,7 +9,7 @@ interface ModalProps {
   width?: number
 }
 
-/** Modal ringan tanpa efek backdrop blur berat (PRD UX-01). */
+/** Modal ringan tanpa efek backdrop blur berat (Akun Muse v3.3.0). */
 export function Modal({ title, subtitle, onClose, children, width = 460 }: ModalProps): React.JSX.Element {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -33,12 +33,12 @@ export function Modal({ title, subtitle, onClose, children, width = 460 }: Modal
       <div
         role="dialog"
         aria-modal="true"
-        className="flex max-h-[90vh] w-full flex-col overflow-hidden rounded-3xl border"
+        className="flex max-h-[90vh] w-full flex-col overflow-hidden rounded-xl border"
         style={{ width, background: 'var(--surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow)' }}
       >
         <div className="flex items-start justify-between gap-3 border-b px-5 pb-3.5 pt-4" style={{ borderColor: 'var(--border)' }}>
           <div className="min-w-0">
-            <h2 className="text-[15.5px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+            <h2 className="text-[15px] font-semibold tracking-[-0.01em]" style={{ color: 'var(--text)' }}>
               {title}
             </h2>
             {subtitle && (
@@ -51,7 +51,7 @@ export function Modal({ title, subtitle, onClose, children, width = 460 }: Modal
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-[var(--card-hover)]"
+            className="flex h-7.5 w-7.5 shrink-0 items-center justify-center rounded-lg hover:bg-[var(--card-hover)]"
             style={{ background: 'var(--surface-subtle)', color: 'var(--text-muted)' }}
           >
             <X size={15} />
@@ -63,11 +63,11 @@ export function Modal({ title, subtitle, onClose, children, width = 460 }: Modal
   )
 }
 
-export const inputClass = 'input-field h-9.5 w-full rounded-xl border px-3 text-[13px] outline-none'
-export const labelClass = 'mb-1 block text-[12px] font-semibold'
+export const inputClass = 'input-field h-9 w-full rounded-lg border px-3 text-[13px] outline-none'
+export const labelClass = 'mb-1 block text-[12px] font-medium'
 export const primaryBtnClass =
-  'btn-primary flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-[12.5px] font-semibold'
+  'btn-primary flex h-9 items-center justify-center gap-1.5 rounded-lg px-4 text-[12.5px] font-semibold'
 export const secondaryBtnClass =
-  'flex h-9 items-center justify-center gap-1.5 rounded-full border px-4 text-[12.5px] font-medium hover:bg-[var(--card-hover)]'
+  'flex h-9 items-center justify-center gap-1.5 rounded-lg border px-4 text-[12.5px] font-medium hover:bg-[var(--card-hover)]'
 export const dangerBtnClass =
-  'flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-[12.5px] font-semibold text-white'
+  'flex h-9 items-center justify-center gap-1.5 rounded-lg px-4 text-[12.5px] font-semibold text-white'

@@ -52,7 +52,7 @@ export function TopControlStrip(): React.JSX.Element {
       next ? (rt?.activeProjectId ?? selectedProjectId) : rt?.activeProjectId
     )
     showToast(
-      next ? `“${profile.alias}” ditandai sedang dikerjakan (tetap hidup).` : `Tanda render dimatikan.`,
+      next ? `“${profile.alias}” ditandai sedang dikerjakan (tetap hidup).` : 'Tanda render dimatikan.',
       'info'
     )
   }
@@ -87,7 +87,7 @@ export function TopControlStrip(): React.JSX.Element {
   }
 
   const btn =
-    'flex h-7 w-7 items-center justify-center rounded-full hover:bg-[var(--card-hover)] disabled:opacity-35'
+    'flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[var(--card-hover)] disabled:opacity-35'
 
   return (
     <div
@@ -108,18 +108,18 @@ export function TopControlStrip(): React.JSX.Element {
       </button>
 
       <div
-        className="mx-1 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full border px-2.5"
-        style={{ background: 'var(--sidebar)', borderColor: 'var(--border)' }}
+        className="mx-1 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border px-2.5"
+        style={{ background: 'var(--input-bg)', borderColor: 'var(--border)' }}
       >
         {profile && (
           <>
             <ProfileAvatar alias={profile.alias} color={profile.avatarColor} icon={profile.icon} size={18} />
-            <span className="max-w-[120px] shrink-0 truncate text-[12px] font-semibold">{profile.alias}</span>
+            <span className="max-w-[120px] shrink-0 truncate text-[12px] font-medium">{profile.alias}</span>
             <span className="h-3.5 w-px shrink-0" style={{ background: 'var(--border-strong)' }} />
           </>
         )}
         <Lock size={12} className="shrink-0" style={{ color: 'var(--online)' }} />
-        <span className="truncate text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }} title={url}>
+        <span className="truncate text-[11.5px] tabular-nums" style={{ color: 'var(--text-muted)' }} title={url}>
           {url}
         </span>
       </div>
@@ -128,7 +128,7 @@ export function TopControlStrip(): React.JSX.Element {
         <button
           type="button"
           onClick={() => void window.akunMuse.profiles.setAuthState(profile.id, 'authenticated')}
-          className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold"
+          className="flex h-7.5 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-[11.5px] font-medium"
           style={{ borderColor: 'var(--online)', background: 'var(--online-soft)', color: 'var(--online)' }}
         >
           <CheckCircle2 size={13} />
@@ -141,7 +141,7 @@ export function TopControlStrip(): React.JSX.Element {
           type="button"
           aria-pressed={Boolean(rt?.isRendering)}
           onClick={() => void toggleRendering()}
-          className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold"
+          className="flex h-7.5 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium hover:bg-[var(--card-hover)]"
           style={
             rt?.isRendering
               ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
@@ -158,7 +158,7 @@ export function TopControlStrip(): React.JSX.Element {
           <button
             type="button"
             onClick={() => setCooldownMenuOpen((o) => !o)}
-            className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold hover:bg-[var(--card-hover)]"
+            className="flex h-7.5 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium hover:bg-[var(--card-hover)]"
             style={
               profile.cooldownUntilUtc && profile.cooldownUntilUtc > Date.now()
                 ? { background: 'var(--warn-soft)', borderColor: 'var(--warn)', color: 'var(--warn)' }
@@ -170,14 +170,14 @@ export function TopControlStrip(): React.JSX.Element {
           </button>
           {cooldownMenuOpen && (
             <div
-              className="absolute right-0 mt-1.5 w-56 rounded-2xl border p-1.5 text-[12px]"
+              className="absolute right-0 mt-1.5 w-56 rounded-xl border p-1.5 text-[12px]"
               style={{ background: 'var(--surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow)' }}
             >
               <button
                 type="button"
                 onClick={() => void applyCooldown(180, true)}
-                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-semibold hover:bg-[var(--card-hover)]"
-                style={{ color: 'var(--accent)' }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left font-medium hover:bg-[var(--card-hover)]"
+                style={{ color: 'var(--text)' }}
               >
                 <span>Limit 3j &amp; Pindah Siap</span>
                 <ArrowRight size={13} />
@@ -191,7 +191,7 @@ export function TopControlStrip(): React.JSX.Element {
                   className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--card-hover)]"
                 >
                   <span>Set Cooldown</span>
-                  <span className="font-semibold tabular-nums">{mins / 60} jam</span>
+                  <span className="font-medium tabular-nums">{mins / 60} jam</span>
                 </button>
               ))}
               {profile.cooldownUntilUtc && profile.cooldownUntilUtc > Date.now() && (
@@ -200,7 +200,7 @@ export function TopControlStrip(): React.JSX.Element {
                   <button
                     type="button"
                     onClick={() => void applyCooldown(null, false)}
-                    className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left font-semibold hover:bg-[var(--online-soft)]"
+                    className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left font-medium hover:bg-[var(--online-soft)]"
                     style={{ color: 'var(--online)' }}
                   >
                     Reset ke Siap Sekarang
@@ -213,21 +213,31 @@ export function TopControlStrip(): React.JSX.Element {
       )}
 
       <div
-        className="flex h-7 shrink-0 items-center rounded-full border px-0.5"
-        style={{ background: 'var(--sidebar)', borderColor: 'var(--border)' }}
+        className="flex h-7.5 shrink-0 items-center rounded-lg border px-0.5"
+        style={{ background: 'var(--input-bg)', borderColor: 'var(--border)' }}
       >
-        <button type="button" aria-label="Perkecil" onClick={() => changeZoom(-1)} className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-[var(--card-hover)]">
+        <button
+          type="button"
+          aria-label="Perkecil"
+          onClick={() => changeZoom(-1)}
+          className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-[var(--card-hover)]"
+        >
           <Minus size={11} />
         </button>
         <button
           type="button"
           onClick={() => void window.akunMuse.view.setZoom(1)}
-          className="min-w-[36px] text-center text-[10.5px] font-semibold tabular-nums"
+          className="min-w-[38px] text-center text-[11px] font-medium tabular-nums"
           style={{ color: 'var(--text-muted)' }}
         >
           {Math.round(zoom * 100)}%
         </button>
-        <button type="button" aria-label="Perbesar" onClick={() => changeZoom(1)} className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-[var(--card-hover)]">
+        <button
+          type="button"
+          aria-label="Perbesar"
+          onClick={() => changeZoom(1)}
+          className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-[var(--card-hover)]"
+        >
           <Plus size={11} />
         </button>
       </div>

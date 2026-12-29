@@ -63,42 +63,22 @@ export function Sidebar(): React.JSX.Element {
       <div className={`flex h-12 shrink-0 items-center ${compact ? 'justify-center px-2' : 'justify-between px-3'}`}>
         {!compact && (
           <div className="flex min-w-0 items-center gap-2">
-            <BrandMark size={26} />
-            <div className="min-w-0">
-              <div className="truncate text-[13.5px] font-bold leading-tight">{t(lang, 'appName')}</div>
-              <div className="text-[10px] font-semibold tracking-wide" style={{ color: 'var(--accent)' }}>
-                {t(lang, 'studioTag')} · v3.2
-              </div>
-            </div>
+            <BrandMark size={24} />
+            <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em]">{t(lang, 'appName')}</span>
           </div>
         )}
         <button
           type="button"
           onClick={() => void updateSettings({ sidebarCompact: !compact })}
           aria-label={compact ? 'Bentangkan sidebar' : 'Lipat sidebar'}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full hover:bg-[var(--card-hover)]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg hover:bg-[var(--card-hover)]"
           style={{ color: 'var(--text-muted)' }}
         >
           {compact ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
         </button>
       </div>
 
-      <div className={compact ? 'flex justify-center px-2 pb-2.5' : 'px-3 pb-2.5'}>
-        <button
-          type="button"
-          disabled={atLimit}
-          title={atLimit ? t(lang, 'maxProfilesReached') : `${t(lang, 'addAccount')} (Ctrl+N)`}
-          onClick={() => setModal({ type: 'profile', mode: 'create' })}
-          className={`btn-primary flex items-center justify-center rounded-full font-semibold ${
-            compact ? 'h-9 w-9' : 'h-8.5 w-full gap-1.5 px-3 text-[12.5px]'
-          }`}
-        >
-          <Plus size={15} strokeWidth={2.4} />
-          {!compact && <span>{t(lang, 'addAccount')}</span>}
-        </button>
-      </div>
-
-      <nav className={`flex flex-col gap-0.5 ${compact ? 'px-2' : 'px-2.5'}`}>
+      <nav className={`mt-1 flex flex-col gap-0.5 ${compact ? 'px-2' : 'px-2.5'}`}>
         {navItems.map(({ id, label, icon: Icon, count }) => {
           const active = screen === id
           return (
@@ -107,22 +87,22 @@ export function Sidebar(): React.JSX.Element {
               type="button"
               title={label}
               onClick={() => void navigate(id)}
-              className={`flex h-9 items-center rounded-xl text-[12.5px] font-medium ${
+              className={`flex h-8.5 items-center rounded-lg text-[12.5px] ${
                 compact ? 'justify-center px-0' : 'gap-2.5 px-2.5'
-              } ${active ? 'font-semibold' : 'hover:bg-[var(--card-hover)]'}`}
+              } ${active ? 'font-semibold' : 'font-medium hover:bg-[var(--card-hover)]'}`}
               style={
                 active
-                  ? { background: 'var(--card-active)', color: 'var(--accent)' }
+                  ? { background: 'var(--card-active)', color: 'var(--text)' }
                   : { color: 'var(--text-muted)' }
               }
             >
-              <Icon size={16} strokeWidth={active ? 2.2 : 1.8} className="shrink-0" />
+              <Icon size={15} strokeWidth={active ? 2.1 : 1.75} className="shrink-0" />
               {!compact && (
                 <>
                   <span className="min-w-0 flex-1 truncate text-left">{label}</span>
                   {count !== undefined && (
                     <span
-                      className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums"
+                      className="rounded-md px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums"
                       style={{ background: 'var(--surface-subtle)', color: 'var(--text-muted)' }}
                     >
                       {count}
@@ -135,14 +115,30 @@ export function Sidebar(): React.JSX.Element {
         })}
       </nav>
 
-      <div className="mt-3 flex min-h-0 flex-1 flex-col border-t pt-2.5" style={{ borderColor: 'var(--border)' }}>
-        {!compact && (
-          <div className="mb-1.5 flex items-center justify-between px-3 text-[10px] font-bold tracking-wider uppercase" style={{ color: 'var(--text-muted)' }}>
-            <span>Akun Muse</span>
-            <span className="tabular-nums">{snap.profiles.length}/{MAX_PROFILES}</span>
-          </div>
-        )}
-        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2">
+      <div className="mt-4 flex min-h-0 flex-1 flex-col border-t pt-3" style={{ borderColor: 'var(--border)' }}>
+        <div className={`mb-1.5 flex items-center ${compact ? 'justify-center px-2' : 'justify-between px-3'}`}>
+          {!compact && (
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+              <span>Akun</span>
+              <span className="tabular-nums opacity-75">
+                {snap.profiles.length}/{MAX_PROFILES}
+              </span>
+            </div>
+          )}
+          <button
+            type="button"
+            disabled={atLimit}
+            title={atLimit ? t(lang, 'maxProfilesReached') : `${t(lang, 'addAccount')} (Ctrl+N)`}
+            aria-label={t(lang, 'addAccount')}
+            onClick={() => setModal({ type: 'profile', mode: 'create' })}
+            className="flex h-6 w-6 items-center justify-center rounded-lg hover:bg-[var(--card-hover)] disabled:opacity-35"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <Plus size={14} strokeWidth={2.2} />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2">
           {snap.profiles.map((p) => {
             const rt = snap.runtime[p.id]
             const avail = computeAccountAvailability(p, rt, nowUtc)
@@ -168,22 +164,21 @@ export function Sidebar(): React.JSX.Element {
               <button
                 key={p.id}
                 type="button"
-                title={`${p.alias} · ${stateLabel}`}
+                title={`${p.alias} - ${stateLabel}`}
                 onClick={() => void navigate('muse', { profileId: p.id })}
                 onContextMenu={(e) => {
                   e.preventDefault()
                   void window.akunMuse.profiles.showContextMenu(p.id)
                 }}
-                className={`flex w-full items-center rounded-xl border text-left ${
-                  compact ? 'h-10 justify-center px-0' : 'gap-2.5 px-2 py-1.5'
+                className={`flex w-full items-center rounded-lg text-left ${
+                  compact ? 'h-9.5 justify-center px-0' : 'gap-2.5 px-2 py-1.5'
                 } ${active ? '' : 'hover:bg-[var(--card-hover)]'}`}
                 style={{
-                  background: active ? 'var(--card-active)' : 'transparent',
-                  borderColor: active ? 'var(--card-active-border)' : 'transparent'
+                  background: active ? 'var(--card-active)' : 'transparent'
                 }}
               >
                 <div className="relative shrink-0">
-                  <ProfileAvatar alias={p.alias} color={p.avatarColor} icon={p.icon} size={28} />
+                  <ProfileAvatar alias={p.alias} color={p.avatarColor} icon={p.icon} size={26} />
                   <span
                     className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 ${
                       avail.state === 'rendering' ? 'animate-pulse-dot' : ''
@@ -193,10 +188,11 @@ export function Sidebar(): React.JSX.Element {
                 </div>
                 {!compact && (
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[12px] font-semibold leading-tight">{p.alias}</div>
-                    <div className="truncate text-[10px] font-medium leading-tight" style={{ color: dotColor }}>
+                    <div className="truncate text-[12px] font-medium leading-tight" style={{ color: 'var(--text)' }}>
+                      {p.alias}
+                    </div>
+                    <div className="truncate text-[10.5px] leading-tight" style={{ color: avail.state === 'ready' ? 'var(--text-muted)' : dotColor }}>
                       {stateLabel}
-                      {avail.isLive ? ' · Aktif' : ''}
                     </div>
                   </div>
                 )}
@@ -206,37 +202,30 @@ export function Sidebar(): React.JSX.Element {
         </div>
       </div>
 
-      <div className={`shrink-0 border-t py-2 ${compact ? 'flex flex-col items-center gap-1.5 px-1' : 'px-2.5'}`} style={{ borderColor: 'var(--border)' }}>
+      <div className={`shrink-0 border-t py-2.5 ${compact ? 'flex flex-col items-center gap-1.5 px-1' : 'px-2.5'}`} style={{ borderColor: 'var(--border)' }}>
         {!compact && (
-          <div className="mb-1.5 flex items-center justify-between px-1 text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-            <span>{snap.metrics.livePageCount} hidup · {snap.metrics.appRamMB} MB</span>
-            <span
-              className="rounded-full px-1.5 py-0.5 text-[9.5px] font-bold uppercase"
-              style={{
-                background:
-                  snap.metrics.pressure === 'critical'
-                    ? 'var(--danger-soft)'
-                    : snap.metrics.pressure === 'pressured'
-                      ? 'var(--warn-soft)'
-                      : 'var(--online-soft)',
-                color:
-                  snap.metrics.pressure === 'critical'
-                    ? 'var(--danger)'
-                    : snap.metrics.pressure === 'pressured'
-                      ? 'var(--warn)'
-                      : 'var(--online)'
-              }}
-            >
-              {snap.metrics.pressure === 'normal' ? 'Lancar' : snap.metrics.pressure === 'pressured' ? 'Padat' : 'Kritis'}
-            </span>
+          <div className="mb-2 flex items-center justify-between px-1 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+            <span>{snap.metrics.appRamMB} MB RAM</span>
+            {snap.metrics.pressure !== 'normal' && (
+              <span
+                className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+                style={{
+                  background: snap.metrics.pressure === 'critical' ? 'var(--danger-soft)' : 'var(--warn-soft)',
+                  color: snap.metrics.pressure === 'critical' ? 'var(--danger)' : 'var(--warn)'
+                }}
+              >
+                {snap.metrics.pressure === 'pressured' ? 'Padat' : 'Kritis'}
+              </span>
+            )}
           </div>
         )}
         <div className={`flex items-center ${compact ? 'flex-col gap-1' : 'gap-1.5'}`}>
           <button
             type="button"
             title={isDark ? 'Ganti ke Tema Terang' : 'Ganti ke Tema Gelap'}
+            aria-label={isDark ? 'Ganti ke Tema Terang' : 'Ganti ke Tema Gelap'}
             onClick={() => void updateSettings({ theme: isDark ? 'light' : 'dark' })}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border hover:bg-[var(--card-hover)]"
+            className="flex h-7.5 w-7.5 items-center justify-center rounded-lg border hover:bg-[var(--card-hover)]"
             style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
           >
             {isDark ? <Sun size={13} /> : <Moon size={13} />}
@@ -245,8 +234,8 @@ export function Sidebar(): React.JSX.Element {
             type="button"
             title="Tidurkan semua halaman Muse yang idle"
             onClick={() => void hibernateIdle()}
-            className={`flex h-7 items-center justify-center gap-1 rounded-lg border text-[11px] font-medium hover:bg-[var(--card-hover)] ${
-              compact ? 'w-7' : 'flex-1 px-2'
+            className={`flex h-7.5 items-center justify-center gap-1.5 rounded-lg border text-[11.5px] font-medium hover:bg-[var(--card-hover)] ${
+              compact ? 'w-7.5' : 'flex-1 px-2'
             }`}
             style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
           >

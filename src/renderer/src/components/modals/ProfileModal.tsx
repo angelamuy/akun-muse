@@ -55,18 +55,21 @@ export function ProfileModal({
   return (
     <Modal
       title={mode === 'create' ? 'Tambah Profil' : 'Edit Profil'}
-      subtitle="Alias 1–50 karakter, unik tanpa membedakan kapital. Mengganti alias tidak mengubah sesi atau histori."
+      subtitle="Alias unik 1–50 karakter. Mengganti alias tidak mengubah sesi atau histori."
       onClose={onClose}
     >
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
-        <div className="flex items-center gap-3 rounded-2xl border p-3" style={{ background: 'var(--card-active)', borderColor: 'var(--card-active-border)' }}>
-          <ProfileAvatar alias={alias.trim() || 'Akun'} color={avatarColor} icon={icon} size={40} />
+        <div
+          className="flex items-center gap-3 rounded-lg border p-3"
+          style={{ background: 'var(--surface-subtle)', borderColor: 'var(--border)' }}
+        >
+          <ProfileAvatar alias={alias.trim() || 'Akun'} color={avatarColor} icon={icon} size={38} />
           <div className="min-w-0">
-            <div className="truncate text-[14px] font-semibold" style={{ color: 'var(--accent)' }}>
+            <div className="truncate text-[13.5px] font-semibold" style={{ color: 'var(--text)' }}>
               {alias.trim() || 'Nama Alias Profil'}
             </div>
-            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Pratinjau kartu profil ({snap.profiles.length}/20)
+            <div className="text-[11.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              Pratinjau profil ({snap.profiles.length}/20)
             </div>
           </div>
         </div>
@@ -105,10 +108,10 @@ export function ProfileModal({
                   setAvatarColor(c)
                   setColorTouched(true)
                 }}
-                className="flex h-7 w-7 items-center justify-center rounded-full"
+                className="flex h-7 w-7 items-center justify-center rounded-lg"
                 style={{
                   background: c,
-                  boxShadow: avatarColor === c ? '0 0 0 2px var(--surface), 0 0 0 4px var(--accent)' : undefined
+                  boxShadow: avatarColor === c ? '0 0 0 2px var(--surface), 0 0 0 4px var(--text)' : undefined
                 }}
               >
                 {avatarColor === c && <Check size={13} className="text-white" strokeWidth={2.8} />}
@@ -119,7 +122,7 @@ export function ProfileModal({
 
         <div>
           <label className={labelClass} style={{ color: 'var(--text-muted)' }}>
-            Ikon (P1)
+            Ikon
           </label>
           <div className="flex flex-wrap gap-1.5">
             {PROFILE_ICONS.map((name) => (
@@ -127,10 +130,10 @@ export function ProfileModal({
                 key={name}
                 type="button"
                 onClick={() => setIcon(name)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl border"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border"
                 style={
                   icon === name
-                    ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)' }
+                    ? { background: 'var(--card-active)', borderColor: 'var(--border-strong)' }
                     : { borderColor: 'var(--border)' }
                 }
                 title={name}
@@ -142,7 +145,7 @@ export function ProfileModal({
         </div>
 
         {error && (
-          <div className="rounded-xl px-3 py-2 text-[12px] font-medium" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}>
+          <div className="rounded-lg px-3 py-2 text-[12px] font-medium" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}>
             {error}
           </div>
         )}

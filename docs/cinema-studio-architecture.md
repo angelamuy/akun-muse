@@ -1,15 +1,15 @@
-# Arsitektur Akun Muse v3.2.1 — Simple Prompt + References → `.ZIP` → Muse
+# Arsitektur Akun Muse v3.3.0 — Studio Craft UI
 
 ## Konsep Utama
-Menyederhanakan aplikasi menjadi **3 layar lapang tanpa clutter**: menulis prompt alur video + melampirkan bahan referensi multimodal, lalu 1-klik merakit arsip `.ZIP` dan membukanya langsung di `muse.ai` layar penuh dengan auto-inject yang menunggu halaman siap.
+Memadukan alur kerja 3 layar super simpel (`Prompt + Referensi → .ZIP → muse.ai`) dengan sistem desain **Warm Graphite & Warm Alabaster** ([DESIGN.md](../DESIGN.md)) berbasis skill [`no-slop-ui`](../.agents/skills/no-slop-ui/SKILL.md) dan *Operate mode* (`pbakaus/impeccable`) — tanpa gradasi ungu klise, glow, eyebrow labels, kartu bertumpuk, atau grid KPI dekoratif.
 
 ## Modul Kunci
-- `src/shared/types.ts`, `src/shared/schemas.ts`, `src/shared/i18n.ts` — Model ringkas 3 layar (`'create' | 'muse' | 'manage'`), `ProjectReferenceAsset = { mediaId, note }`, `WorkflowProject.promptText`, dan `InjectToMuseResult`.
-- `src/shared/workflow-compiler.ts` — `buildProductionKitManifest()` (`00-INSTRUKSI-MUSE.md`, `01-MANIFEST.json`, `assets/ref-XX-*`), dan `pickBestAccountForProject()`.
-- `src/main/core/zip-builder.ts` — Writer & reader PKZIP standar zero-dependency (UTF-8 flag `0x0800`, CRC32, `DEFLATE` teks, `STORE` media).
-- `src/main/core/package-builder.ts` — Merakit folder terstruktur + kompres atomik `.tmp` → `.zip` di `<mediaRoot>/packages/`.
-- `src/main/db/database.ts` — SQLite WAL (`SCHEMA_VERSION = 3`). Memetakan `promptText ↔ story_summary` dan mem-parse `references_json` secara toleran untuk baris v3.1 maupun v3.2 agar akun `Muse 1` & `Muse 2` tetap utuh 100%.
-- `src/main/view-manager.ts` — Shortcut `Ctrl+1/2/3`, hibernasi aman, `waitUntilReadyForInject()`, dan `injectZipAndPromptToActiveMuse()` (lampiran `.zip` via `DataTransfer` ≤ 80 MB, pengisian composer `textarea`/`contenteditable`, opsional `autoSend` dengan laporan hasil jujur).
-- `src/main/ipc-handlers.ts` & `src/preload/index.ts` — `workflow:start-drag-zip` (`event.sender.startDrag`), `workflow:inject-to-muse`, `workflow:launch-in-muse`, dan `media:import-paths` via `webUtils.getPathForFile`.
-- `src/renderer/src/views/CreatePackageView.tsx` — Halaman utama 3 kartu bersih (Prompt, Drag & Drop Referensi, Kirim ke Muse).
-- `src/renderer/src/views/ManageView.tsx` — Tab `Akun Muse`, `Riwayat ZIP & Video` (kartu `.ZIP` draggable & filter `assetKind === 'output'`), dan `Pengaturan`.
+- `.agents/skills/no-slop-ui/` — Skill anti-AI-slop dari `LeoStehlik/no-slop-ui` (`SKILL.md`, `banned-patterns.md`, `colour-palettes.md`, `review-checklist.md`).
+- `DESIGN.md` — Dokumentasi palet Warm Graphite / Warm Alabaster, radius seragam `8px/12px`, tipografi tunggal, dan pola tata letak.
+- `src/renderer/src/index.css` — Design tokens CSS, browser surface polish (`::selection`, `caret-color`, `text-underline-offset`, transisi `140ms ease` yang mati di `.eco-mode`).
+- `src/renderer/src/components/Sidebar.tsx` — Sidebar tenang tanpa tombol hero ungu; header ringkas, navigasi `rounded-lg`, daftar akun + tombol `+` di header seksi, footer RAM hening.
+- `src/renderer/src/views/CreatePackageView.tsx` — Studio Composer terpadu (`toolbar atas` → `area scroll bersih` → `action bar bawah selalu terlihat`).
+- `src/renderer/src/components/TopControlStrip.tsx` — Bar kontrol seragam `rounded-lg` untuk `muse.ai` layar penuh.
+- `src/renderer/src/views/ManageView.tsx` — Underline tabs + grup daftar hairline `divide-y` untuk *Akun Muse*, *Riwayat ZIP & Video*, dan *Pengaturan*.
+- `src/renderer/src/components/modals/Modal.tsx` & `ProfileModal.tsx` — Modal `rounded-xl`, kontrol seragam `rounded-lg`, tanpa label internal.
+- `src/main/db/database.ts`, `src/main/view-manager.ts`, `src/main/ipc-handlers.ts`, `src/main/core/package-builder.ts`, `src/main/core/zip-builder.ts` — Infrastruktur SQLite `SCHEMA_VERSION = 3` (sesi `Muse 1` & `Muse 2` utuh), PKZIP zero-dep, serta auto-inject andal via `waitUntilReadyForInject()`.

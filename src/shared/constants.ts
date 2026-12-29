@@ -1,4 +1,4 @@
-export const APP_VERSION = '3.2.1'
+export const APP_VERSION = '3.3.0'
 export const SCHEMA_VERSION = 3
 
 export const DEFAULT_MUSE_URL = 'https://muse.ai'

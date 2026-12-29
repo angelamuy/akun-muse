@@ -1,6 +1,6 @@
 {
   "name": "akun-muse",
-  "version": "3.2.1",
+  "version": "3.3.0",
   "description": "Akun Muse — Prompt & Referensi ke Paket ZIP langsung ke muse.ai",
   "main": "./out/main/index.js",
   "author": "Akun Muse",

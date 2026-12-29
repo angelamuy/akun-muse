@@ -1,28 +1,27 @@
-# Akun Muse v3.2.1 — Prompt & Referensi → `.ZIP` → `muse.ai`
+# Akun Muse v3.3.0 — Studio Craft UI (`Prompt & Referensi → .ZIP → muse.ai`)
 
-Aplikasi desktop **Windows 10/11 (x64)** yang super simpel untuk menggabungkan **prompt alur video lengkap (0% → 100%)** dan **bahan referensi multimodal** (gambar, video, audio) menjadi satu file **`.ZIP`**, lalu langsung mengirimkannya ke akun **`muse.ai`** Anda (`Muse 1`, `Muse 2`, dst.).
+Aplikasi desktop **Windows 10/11 (x64)** bergaya operasional tenang (**Warm Graphite & Warm Alabaster**, bebas *AI slop*) untuk menggabungkan **prompt alur video lengkap (0% → 100%)** dan **bahan referensi multimodal** (gambar, video, audio) menjadi satu file **`.ZIP`**, lalu langsung mengirimkannya ke akun **`muse.ai`** Anda (`Muse 1`, `Muse 2`, dst.).
+
+> Sistem desain terdokumentasi di [DESIGN.md](DESIGN.md) dan mengacu pada skill anti-AI-slop [`LeoStehlik/no-slop-ui`](.agents/skills/no-slop-ui/SKILL.md).
 
 ---
 
 ## Alur Kerja 3 Halaman
 
-1. **Buat Paket (`Ctrl+1`)**
-   - **Prompt Alur Video:** Tulis instruksi video lengkap dari awal (0%) hingga akhir (100%).
-   - **Bahan Referensi Multimodal:** Seret & lepas (*drag & drop*) gambar, video, atau audio — otomatis diberi tag `@Bahan01`, `@Bahan02`, dst.
-   - **Kirim ke Muse:** Pilih akun tujuan, centang *Langsung kirim otomatis* jika diinginkan, lalu klik **Buat ZIP & Buka di Muse →**. Aplikasi otomatis merakit `<nama-paket>-muse-kit.zip` berisi `00-INSTRUKSI-MUSE.md`, `01-MANIFEST.json`, dan folder `assets/`, membuka `muse.ai`, lalu memasukkan `.ZIP` & instruksi secara otomatis.
+1. **Buat Paket (`Ctrl+1`)** — Studio Composer terpadu:
+   - Toolbar atas bersih untuk memilih paket, membuat paket baru, atau menghapus.
+   - Area tengah terbuka tanpa kartu bertumpuk untuk judul, **Prompt Alur Video**, dan **Bahan Referensi** (drag & drop atau pilih file).
+   - Action bar bawah yang selalu terlihat di `1366 × 768` dengan pemilih akun, opsi *Langsung kirim otomatis*, dan tombol utama **`Buat ZIP & Buka di Muse →`**.
 2. **Layar Muse (`Ctrl+2`)**
-   - Menampilkan halaman resmi `muse.ai` **layar penuh** (tanpa panel samping Dock yang mengganggu), dilengkapi bar navigasi, indikator akun, zoom, *Tahan Render*, dan *Akun Limit*.
-   - Jika halaman `muse.ai` mengubah struktur DOM atau file `.ZIP` > 80 MB, aplikasi melaporkan status secara jujur dan instruksi tetap disalin ke clipboard (`Ctrl+V`).
+   - Menampilkan halaman resmi `muse.ai` **layar penuh** dengan top control strip seragam (`rounded-lg`), indikator akun, zoom, *Tahan Render*, dan *Akun Limit*.
 3. **Akun & Paket (`Ctrl+3`)**
-   - **Akun Muse:** Kelola hingga **20 akun terisolasi**, cooldown limit (`+1j`, `+3j`, `+6j`, `Reset`), buka, edit, bersihkan cache saja, logout, atau hapus.
-   - **Riwayat ZIP & Video:** Kartu `.ZIP` yang dapat di-drag & drop atau dibuka di Explorer, serta pemutar video hasil unduhan Muse via `muse-vault://media/<id>`.
-   - **Pengaturan:** Tema (`Gelap` / `Terang` / `Sistem`), Mode Hemat, meter RAM/CPU, folder media, serta cadangan/pemulihan.
+   - **Underline tabs** dengan daftar baris hairline `divide-y`: *Akun Muse*, *Riwayat ZIP & Video* (arsip `.ZIP` draggable + pemutar video `muse-vault://media/<id>`), dan *Pengaturan*.
 
 ---
 
 ## Ketahanan Data & Keamanan
 
-- **Akun tetap utuh saat pembaruan:** Seluruh data persisten tetap berada di `%LOCALAPPDATA%\Akun Muse\v2` (`deleteAppDataOnUninstall: false`). `SCHEMA_VERSION = 3` mempertahankan tabel `workflow_projects` secara kompatibel penuh.
+- **Akun tetap utuh saat pembaruan:** Seluruh data persisten tetap berada di `%LOCALAPPDATA%\Akun Muse\v2` (`deleteAppDataOnUninstall: false`, `SCHEMA_VERSION = 3`).
 - **Zero-dependency PKZIP Engine:** Dibangun murni dengan `node:zlib` bawaan di [src/main/core/zip-builder.ts](src/main/core/zip-builder.ts).
 
 ---
