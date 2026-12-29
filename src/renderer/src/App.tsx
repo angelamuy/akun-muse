@@ -16,9 +16,8 @@ import { TopControlStrip } from './components/TopControlStrip'
 import { useShortcuts } from './hooks/useShortcuts'
 import { useViewportSync } from './hooks/useViewportSync'
 import { useAppStore } from './store/useAppStore'
-import { AccountsSystemView } from './views/AccountsSystemView'
-import { GuidedWorkflowView } from './views/GuidedWorkflowView'
-import { PackagesVaultView } from './views/PackagesVaultView'
+import { CreatePackageView } from './views/CreatePackageView'
+import { ManageView } from './views/ManageView'
 
 function resolveSystemDark(): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -70,7 +69,7 @@ export default function App(): React.JSX.Element {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ background: 'var(--bg)', color: 'var(--text-muted)' }}>
         <BrandMark size={48} />
-        <span className="text-[13px] font-medium">Memuat Alur Produksi…</span>
+        <span className="text-[13px] font-medium">Memuat Akun Muse…</span>
       </div>
     )
   }
@@ -119,9 +118,8 @@ export default function App(): React.JSX.Element {
           </div>
         )}
 
-        {screen === 'workflow' && <GuidedWorkflowView />}
-        {screen === 'packages' && <PackagesVaultView />}
-        {screen === 'accounts' && <AccountsSystemView />}
+        {screen === 'create' && <CreatePackageView />}
+        {screen === 'manage' && <ManageView />}
 
         {isMuseScreen && (
           <div className="flex min-h-0 flex-1 flex-col">

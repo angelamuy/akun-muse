@@ -1,4 +1,12 @@
-import { clipboard, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import {
+  clipboard,
+  dialog,
+  ipcMain,
+  nativeImage,
+  shell,
+  type BrowserWindow,
+  type IpcMainInvokeEvent
+} from 'electron'
 import { existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -19,6 +27,7 @@ import {
   type AppSettings,
   type AuthState,
   type ExitRiskItem,
+  type InjectToMuseResult,
   type MediaItem,
   type ProfileRuntimeStatus,
   type RecoveryInfo,
@@ -26,7 +35,6 @@ import {
   type UiCommand,
   type WorkspaceSnapshot
 } from '../shared/types'
-import type { ReferenceRole } from '../shared/cinema-catalog'
 import { showProfileContextMenu } from './context-menu'
 import type { BackupManager } from './core/backup-manager'
 import type { SanitizedLogger } from './core/logger'
@@ -50,6 +58,18 @@ export interface IpcContext {
   getWindow: () => BrowserWindow | null
   allowCloseOnce: () => void
   applyTheme: (theme: AppSettings['theme']) => void
+}
+
+const FALLBACK_DRAG_ICON_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+function buildDragIcon() {
+  const iconPath = path.join(__dirname, '../../resources/icon.png')
+  if (existsSync(iconPath)) {
+    const img = nativeImage.createFromPath(iconPath)
+    if (!img.isEmpty()) return img.resize({ width: 48, height: 48 })
+  }
+  return nativeImage.createFromDataURL(FALLBACK_DRAG_ICON_DATA_URL)
 }
 
 function okSender(ctx: IpcContext, event: IpcMainInvokeEvent): boolean {
@@ -153,6 +173,23 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       return fn(event, ...args)
     })
   }
+
+  // Native OS Drag & Drop untuk file `.zip`
+  ipcMain.removeAllListeners(IPC.workflowStartDragZip)
+  ipcMain.on(IPC.workflowStartDragZip, (event, rawPackageId) => {
+    const win = ctx.getWindow()
+    if (!win || win.isDestroyed() || event.sender !== win.webContents) return
+    try {
+      const rec = ctx.db.getPackage(idSchema.parse(rawPackageId))
+      if (!rec || !existsSync(rec.zipPath)) return
+      event.sender.startDrag({
+        file: rec.zipPath,
+        icon: buildDragIcon()
+      })
+    } catch {
+      // ignore invalid drag id
+    }
+  })
 
   // Workspace
   handle(IPC.workspaceGetSnapshot, () => buildSnapshot(ctx))
@@ -317,12 +354,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     })
   })
 
-  // Workflow Projects & ZIP Production Kits
+  // Projects & ZIP Packages
   handle(IPC.workflowCreateProject, (_e, rawInput) => {
-    const input = rawInput as { title?: string; templateId?: string | null }
+    const input = rawInput as { title?: string; promptText?: string }
     const proj = ctx.db.createWorkflowProject({
       title: String(input?.title ?? 'Proyek Video Baru').trim() || 'Proyek Video Baru',
-      templateId: input?.templateId ?? null
+      promptText: typeof input?.promptText === 'string' ? input.promptText : ''
     })
     emitSnapshotChanged(ctx)
     return proj
@@ -331,7 +368,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   handle(IPC.workflowUpdateProject, (_e, rawId, rawPatch) => {
     const id = idSchema.parse(rawId)
     const patch = workflowProjectPatchSchema.parse(rawPatch)
-    const updated = ctx.db.updateWorkflowProject(id, patch as Parameters<AppDatabase['updateWorkflowProject']>[1])
+    const updated = ctx.db.updateWorkflowProject(id, patch)
     emitSnapshotChanged(ctx)
     return updated
   })
@@ -351,6 +388,51 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     const res = await ctx.packages.buildForProject(idSchema.parse(rawProjectId))
     if (res.ok) emitSnapshotChanged(ctx)
     return res
+  })
+
+  handle<InjectToMuseResult>(IPC.workflowInjectToMuse, async (_e, rawInput) => {
+    const payload = rawInput as { projectId?: string; autoSend?: boolean }
+    const project = ctx.db.getWorkflowProject(idSchema.parse(payload?.projectId))
+    if (!project) {
+      return { ok: false, fileAttached: false, promptInserted: false, sent: false, message: 'Proyek tidak ditemukan.' }
+    }
+
+    let pkg = project.lastPackageId ? ctx.db.getPackage(project.lastPackageId) : null
+    if (!pkg || !pkg.existsOnDisk) {
+      const built = await ctx.packages.buildForProject(project.id)
+      if (!built.ok || !built.pkg) {
+        return {
+          ok: false,
+          fileAttached: false,
+          promptInserted: false,
+          sent: false,
+          message: built.reason ?? 'Gagal merakit paket ZIP.'
+        }
+      }
+      pkg = built.pkg
+    }
+
+    const manifest = buildProductionKitManifest(project, ctx.media.listWithDiskStatus())
+    const promptText = project.customHandoffPrompt?.trim() || manifest.defaultHandoffPrompt
+    clipboard.writeText(promptText)
+
+    const result = await ctx.views.injectZipAndPromptToActiveMuse({
+      zipPath: pkg.zipPath,
+      zipName: pkg.zipName,
+      promptText,
+      autoSend: Boolean(payload?.autoSend)
+    })
+
+    if (result.ok) {
+      ctx.db.updateWorkflowProject(project.id, { status: project.status === 'done' ? 'done' : 'in_muse' })
+      emitSnapshotChanged(ctx)
+    }
+    emitUiCommand(ctx, {
+      type: 'toast',
+      message: result.message,
+      tone: result.ok ? 'success' : 'error'
+    })
+    return result
   })
 
   handle(IPC.workflowExportZipCopy, async (_e, rawPackageId) => {
@@ -392,7 +474,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   })
 
   handle(IPC.workflowLaunchInMuse, async (_e, rawInput) => {
-    const payload = rawInput as { projectId?: string; profileId?: string | null }
+    const payload = rawInput as {
+      projectId?: string
+      profileId?: string | null
+      autoInject?: boolean
+      autoSend?: boolean
+    }
     const projectId = idSchema.parse(payload?.projectId)
     const project = ctx.db.getWorkflowProject(projectId)
     if (!project) return { ok: false, reason: 'Proyek tidak ditemukan.' }
@@ -402,7 +489,6 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       return { ok: false, reason: 'Tambahkan minimal 1 akun Muse terlebih dahulu.' }
     }
 
-    // Pastikan paket ZIP terbaru tersedia (auto-build jika belum ada atau file hilang)
     let pkg = project.lastPackageId ? ctx.db.getPackage(project.lastPackageId) : null
     if (!pkg || !pkg.existsOnDisk) {
       const built = await ctx.packages.buildForProject(project.id)
@@ -426,14 +512,30 @@ export function registerIpcHandlers(ctx: IpcContext): void {
 
     ctx.db.updateWorkflowProject(project.id, {
       assignedProfileId: chosen.id,
-      status: project.status === 'done' ? 'done' : 'in_muse',
-      currentStep: 5
+      status: project.status === 'done' ? 'done' : 'in_muse'
     })
     emitSnapshotChanged(ctx)
     emitUiCommand(ctx, { type: 'navigate', screen: 'muse', profileId: chosen.id, projectId: project.id })
+
+    if (payload.autoInject) {
+      await new Promise((r) => setTimeout(r, 1200))
+      const injectRes = await ctx.views.injectZipAndPromptToActiveMuse({
+        zipPath: pkg.zipPath,
+        zipName: pkg.zipName,
+        promptText: handoffPrompt,
+        autoSend: Boolean(payload.autoSend)
+      })
+      emitUiCommand(ctx, {
+        type: 'toast',
+        message: injectRes.message,
+        tone: injectRes.ok ? 'success' : 'info'
+      })
+      return { ok: true, profileId: chosen.id, packageId: pkg.id, inject: injectRes }
+    }
+
     emitUiCommand(ctx, {
       type: 'toast',
-      message: `Instruksi disalin & ZIP siap! Unggah “${pkg.zipName}” lalu tekan Ctrl+V di ${chosen.alias}.`,
+      message: `ZIP “${pkg.zipName}” siap diseret & instruksi sudah disalin ke clipboard (${chosen.alias}).`,
       tone: 'success'
     })
     return { ok: true, profileId: chosen.id, packageId: pkg.id }
@@ -463,17 +565,30 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     return { imported, skipped }
   })
 
-  handle<void>(IPC.mediaAttachToProject, (_e, rawMediaId, rawProjectId, rawRole) => {
+  handle(IPC.mediaImportPaths, async (_e, rawPaths, rawProfileId) => {
+    const filePaths = Array.isArray(rawPaths) ? rawPaths.filter((p): p is string => typeof p === 'string' && p.length > 0) : []
+    if (filePaths.length === 0) return { imported: [], skipped: [] }
+    const profileId = typeof rawProfileId === 'string' && rawProfileId ? rawProfileId : null
+    const imported: MediaItem[] = []
+    const skipped: Array<{ name: string; reason: string }> = []
+    for (const filePath of filePaths.slice(0, 40)) {
+      const res = await ctx.media.importFileAtomic(filePath, { profileId, assetKind: 'reference' })
+      if (res.ok && res.item) imported.push(res.item)
+      else skipped.push({ name: path.basename(filePath), reason: res.reason ?? 'Dilewati' })
+    }
+    emitSnapshotChanged(ctx)
+    return { imported, skipped }
+  })
+
+  handle<void>(IPC.mediaAttachToProject, (_e, rawMediaId, rawProjectId) => {
     const mediaId = idSchema.parse(rawMediaId)
     const projectId = idSchema.parse(rawProjectId)
     const proj = ctx.db.getWorkflowProject(projectId)
     if (!proj) throw new Error('Proyek tidak ditemukan')
-    const role = String(rawRole) as ReferenceRole
-    const exists = proj.references.some((r) => r.mediaId === mediaId)
-    const nextRefs = exists
-      ? proj.references.map((r) => (r.mediaId === mediaId ? { ...r, role } : r))
-      : [...proj.references, { mediaId, role, note: '', applyToAllScenes: true }]
-    ctx.db.updateWorkflowProject(projectId, { references: nextRefs })
+    if (proj.references.some((r) => r.mediaId === mediaId)) return
+    ctx.db.updateWorkflowProject(projectId, {
+      references: [...proj.references, { mediaId, note: '' }]
+    })
     emitSnapshotChanged(ctx)
   })
 

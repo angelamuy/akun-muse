@@ -149,7 +149,7 @@ function handleUiCommand(cmd: UiCommand): void {
 export const useAppStore = create<AppState>((set, get) => ({
   ready: false,
   snap: EMPTY_SNAPSHOT,
-  screen: 'workflow',
+  screen: 'create',
   selectedProfileId: null,
   selectedProjectId: null,
   modal: null,

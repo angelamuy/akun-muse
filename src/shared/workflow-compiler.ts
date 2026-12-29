@@ -1,30 +1,52 @@
-import {
-  APERTURES,
-  ATMOSPHERE_TAGS,
-  AUDIO_MODES,
-  CAMERA_ANGLES,
-  CAMERA_MOTIONS,
-  CAMERA_RIGS,
-  LENS_FOCALS,
-  LIGHTING_PRESETS,
-  MOTION_SPEEDS,
-  REFERENCE_ROLES,
-  SHOT_SIZES
-} from './cinema-catalog'
-import { SCENE_STAGES, SCENE_TRANSITIONS } from './workflow-templates'
 import type { MediaItem, ProfileRecord, ProfileRuntimeStatus, RuntimeMap, WorkflowProject } from './types'
+
+export interface QuickPromptExample {
+  id: string
+  label: string
+  title: string
+  prompt: string
+}
+
+export const QUICK_PROMPT_EXAMPLES: ReadonlyArray<QuickPromptExample> = [
+  {
+    id: 'product-ad',
+    label: 'Iklan Produk',
+    title: 'Iklan Produk Ringkas',
+    prompt:
+      'Buat video iklan produk sinematik berdurasi 15 detik, rasio 16:9.\n' +
+      '0–4d (Pembuka): Close-up produk utama di atas meja batu gelap dengan cahaya samping hangat dan embun lembut.\n' +
+      '4–11d (Inti): Kamera dolly-in perlahan mengitari produk, menyorot detail tekstur dan pantulan cahaya bersih.\n' +
+      '11–15d (Penutup): Shot hero rapi dengan ruang kosong untuk logo, musik ambient elegan dan suara foley halus.'
+  },
+  {
+    id: 'short-story',
+    label: 'Cerita Pendek',
+    title: 'Cerita Pendek Sinematik',
+    prompt:
+      'Buat video cerita pendek berdurasi 20 detik, rasio 16:9, suasana hangat sore hari.\n' +
+      '0–6d (Pembuka): Karakter utama berjalan di jalanan kota dengan cahaya matahari sore dan efek bokeh lembut.\n' +
+      '6–14d (Inti): Karakter berhenti, menoleh ke arah kamera sambil tersenyum tenang, kamera mengikuti dari samping.\n' +
+      '14–20d (Penutup): Kamera menjauh perlahan memperlihatkan langit senja, transisi halus ke fade out.'
+  },
+  {
+    id: 'reels-vertical',
+    label: 'Reels 9:16',
+    title: 'Video Reels 9:16',
+    prompt:
+      'Buat video vertikal Reels 9:16 berdurasi 12 detik yang dinamis dan modern.\n' +
+      '0–3d (Hook): Gerakan whip-pan cepat membuka subjek utama di tengah frame dengan pencahayaan kontras bersih.\n' +
+      '3–9d (Highlight): 2 potongan cepat menampilkan detail penting subjek dengan gerak halus dan konsisten.\n' +
+      '9–12d (Penutup): Pose akhir stabil di tengah layar dengan suasana energetik dan audio ritmis ringan.'
+  }
+]
 
 export interface PackagedAssetEntry {
   mediaId: string
   tag: string
-  role: string
-  roleLabel: string
   originalName: string
-  /** Nama file bersih di dalam folder `assets/` */
   zipFileName: string
   zipRelPath: string
   note: string
-  applyToAllScenes: boolean
   mediaKind: MediaItem['mediaKind']
 }
 
@@ -32,16 +54,10 @@ export interface ProductionKitManifest {
   slug: string
   kitFolderName: string
   zipFileName: string
-  totalDurationSec: number
   assets: PackagedAssetEntry[]
   masterBriefMd: string
-  storyboardJson: string
-  perScenePromptsTxt: string
+  manifestJson: string
   defaultHandoffPrompt: string
-}
-
-function findById<T extends { id: string }>(list: ReadonlyArray<T>, id: string): T | undefined {
-  return list.find((x) => x.id === id)
 }
 
 export function slugifyProjectTitle(title: string): string {
@@ -52,7 +68,7 @@ export function slugifyProjectTitle(title: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40)
-  return s || 'proyek-muse'
+  return s || 'paket-muse'
 }
 
 function sanitizeZipSegment(name: string): string {
@@ -66,19 +82,11 @@ function sanitizeZipSegment(name: string): string {
   return `${stem || 'file'}${ext}`
 }
 
-function fmtTime(sec: number): string {
-  const s = Math.max(0, Math.round(sec))
-  const m = Math.floor(s / 60)
-  const r = s % 60
-  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
-}
-
 /**
- * Menyusun seluruh isi Paket Produksi `.ZIP` secara deterministik:
- * - `00-INSTRUKSI-UTAMA-MUSE.md` (brief lengkap 0% → 100%)
- * - `01-STORYBOARD-TIMELINE.json` (manifest terstruktur untuk mesin/AI)
- * - `02-PROMPT-PER-ADEGAN.txt` (prompt sinematik siap salin per adegan)
- * - `assets/ref-XX-<role>-<name>` (bahan referensi terpetakan ke tag `@AssetXX`)
+ * Menyusun isi Paket `.ZIP` ringkas untuk Akun Muse v3.2:
+ * - `00-INSTRUKSI-MUSE.md` (prompt utuh + tabel referensi + instruksi 0% → 100%)
+ * - `01-MANIFEST.json` (metadata terstruktur untuk pembacaan otomatis)
+ * - `assets/ref-XX-<cleanName>` (seluruh bahan referensi multimodal)
  */
 export function buildProductionKitManifest(
   project: WorkflowProject,
@@ -95,207 +103,89 @@ export function buildProductionKitManifest(
     const m = mediaById.get(ref.mediaId)
     if (!m) return
     const idx = String(i + 1).padStart(2, '0')
-    const roleMeta = findById(REFERENCE_ROLES, ref.role)
     const cleanName = sanitizeZipSegment(m.originalName)
-    const zipFile = `ref-${idx}-${ref.role}-${cleanName}`
+    const zipFile = `ref-${idx}-${cleanName}`
     assets.push({
       mediaId: m.id,
-      tag: `@Asset${idx}`,
-      role: ref.role,
-      roleLabel: roleMeta?.label ?? ref.role,
+      tag: `@Bahan${idx}`,
       originalName: m.originalName,
       zipFileName: zipFile,
       zipRelPath: `assets/${zipFile}`,
       note: ref.note.trim(),
-      applyToAllScenes: ref.applyToAllScenes,
       mediaKind: m.mediaKind
     })
   })
 
-  const assetByMediaId = new Map(assets.map((a) => [a.mediaId, a]))
+  const promptBody = project.promptText.trim() || '(Belum ada prompt teks — mohon ikuti bahan referensi.)'
 
-  const rig = findById(CAMERA_RIGS, project.visualStyle.cameraRig) ?? CAMERA_RIGS[0]
-  const lens = findById(LENS_FOCALS, project.visualStyle.lensFocal) ?? LENS_FOCALS[2]
-  const aperture = findById(APERTURES, project.visualStyle.aperture) ?? APERTURES[1]
-  const lighting = findById(LIGHTING_PRESETS, project.visualStyle.lighting) ?? LIGHTING_PRESETS[0]
-  const audioModeMeta = findById(AUDIO_MODES, project.audioMode) ?? AUDIO_MODES[0]
-  const atmoNames = project.visualStyle.atmosphere
-    .map((id) => findById(ATMOSPHERE_TAGS, id)?.directive)
-    .filter((d): d is string => Boolean(d))
-
-  let cursorSec = 0
-  const timelineScenes = project.scenes.map((sc, idx) => {
-    const startSec = cursorSec
-    const endSec = cursorSec + sc.durationSec
-    cursorSec = endSec
-    const stageMeta = findById(SCENE_STAGES, sc.stage)
-    const motion = findById(CAMERA_MOTIONS, sc.cameraMotionId) ?? CAMERA_MOTIONS[0]
-    const speed = findById(MOTION_SPEEDS, sc.motionSpeed) ?? MOTION_SPEEDS[1]
-    const size = findById(SHOT_SIZES, sc.shotSize) ?? SHOT_SIZES[2]
-    const angle = findById(CAMERA_ANGLES, sc.cameraAngle) ?? CAMERA_ANGLES[0]
-    const transition = findById(SCENE_TRANSITIONS, sc.transition) ?? SCENE_TRANSITIONS[0]
-
-    const linkedAssets = assets.filter(
-      (a) => a.applyToAllScenes || sc.referenceMediaIds.includes(a.mediaId)
-    )
-    const refDirectives = linkedAssets.map((a) => `${a.tag} (${a.zipRelPath}, ${a.roleLabel})`)
-
-    const scenePromptLines = [
-      `SCENE ${String(idx + 1).padStart(2, '0')} [${fmtTime(startSec)}-${fmtTime(endSec)}] — ${sc.title} (${stageMeta?.label ?? sc.stage})`,
-      linkedAssets.length > 0 ? `References: ${refDirectives.join('; ')}.` : '',
-      sc.subjectAction.trim() ? `Action: ${sc.subjectAction.trim()}.` : '',
-      sc.setting.trim() ? `Setting: ${sc.setting.trim()}.` : '',
-      `Camera: ${size.directive} ${angle.directive}, ${motion.directive} ${speed.directive}. Camera motion stays independent from subject motion. ${rig.directive}, ${lens.directive} at ${aperture.directive}.`,
-      `Lighting: ${lighting.directive}.${atmoNames.length > 0 ? ` Atmosphere: ${atmoNames.join(', ')}.` : ''}`,
-      project.audioMode === 'muted'
-        ? 'Audio: Muted (no dialogue or music).'
-        : `Audio (${audioModeMeta.label}): ${sc.audioDetail.trim() || 'Natural synchronized ambience and foley.'}`,
-      `Transition to next: ${transition.directive}.`
-    ].filter(Boolean)
-
-    return {
-      order: idx + 1,
-      id: sc.id,
-      stage: sc.stage,
-      stageLabel: stageMeta?.label ?? sc.stage,
-      title: sc.title,
-      startSec,
-      endSec,
-      durationSec: sc.durationSec,
-      timecode: `${fmtTime(startSec)} - ${fmtTime(endSec)}`,
-      subjectAction: sc.subjectAction,
-      setting: sc.setting,
-      cameraMotion: motion.label,
-      cameraMotionDirective: motion.directive,
-      motionSpeed: speed.label,
-      shotSize: size.label,
-      cameraAngle: angle.label,
-      transition: transition.label,
-      audioDetail: sc.audioDetail,
-      assets: linkedAssets.map((a) => ({ tag: a.tag, path: a.zipRelPath, role: a.role })),
-      compiledPrompt: scenePromptLines.join('\n')
-    }
-  })
-
-  const totalDurationSec = cursorSec
-
-  // 00-INSTRUKSI-UTAMA-MUSE.md
   const mdLines: string[] = [
-    `# PAKET PRODUKSI VIDEO — ${project.title}`,
+    `# ${project.title}`,
     '',
-    '> Kerjakan seluruh video ini dari **0% (Pembuka)** hingga **100% (Penutup)** sesuai urutan adegan, gaya visual, dan bahan referensi di folder `assets/`.',
+    '> Kerjakan seluruh video dari awal (0%) hingga akhir (100%) sesuai prompt dan seluruh file referensi di dalam folder `assets/`.',
     '',
-    '## 1. Spesifikasi Utama',
-    `- **Judul Proyek:** ${project.title}`,
-    `- **Rasio Aspek:** ${project.aspectRatio}`,
-    `- **Total Durasi:** ${totalDurationSec} detik (${timelineScenes.length} adegan)`,
-    `- **Mode Audio:** ${audioModeMeta.label}`,
-    `- **Ringkasan Alur:** ${project.storySummary.trim() || '-'}`,
+    '## 1. Prompt Alur Video Lengkap',
     '',
-    '## 2. Gaya Visual & Aturan Konsistensi Global',
-    `- **Kamera / Film Stock:** ${rig.label} — ${rig.directive}`,
-    `- **Lensa & Aperture:** ${lens.label} at ${aperture.label} (${aperture.directive})`,
-    `- **Pencahayaan:** ${lighting.label} — ${lighting.directive}`,
-    `- **Atmosfer:** ${atmoNames.length > 0 ? atmoNames.join(', ') : 'Alami sesuai lokasi'}`,
-    `- **Aturan Konsistensi:** ${project.visualStyle.consistencyRules.trim() || '-'}`,
-    `- **Hindari (Negative):** ${project.visualStyle.negativeRules.trim() || '-'}`,
+    promptBody,
     '',
-    '## 3. Daftar Bahan Referensi (`assets/`)',
+    '## 2. Daftar Bahan Referensi (`assets/`)',
     ''
   ]
 
   if (assets.length === 0) {
-    mdLines.push('_Tidak ada file referensi terlampir (murni Text-to-Video)._')
+    mdLines.push('_Tidak ada bahan referensi terlampir (murni prompt teks)._')
   } else {
-    mdLines.push('| Tag | File | Peran | Lingkup | Catatan |')
-    mdLines.push('| --- | --- | --- | --- | --- |')
+    mdLines.push('| Tag | File | Jenis | Catatan |')
+    mdLines.push('| --- | --- | --- | --- |')
     for (const a of assets) {
-      mdLines.push(
-        `| ${a.tag} | \`${a.zipRelPath}\` | ${a.roleLabel} | ${a.applyToAllScenes ? 'Semua Adegan' : 'Adegan Tertentu'} | ${a.note || '-'} |`
-      )
+      mdLines.push(`| ${a.tag} | \`${a.zipRelPath}\` | ${a.mediaKind} | ${a.note || '-'} |`)
     }
-  }
-
-  mdLines.push('', '## 4. Alur Adegan Lengkap (0% → 100%)', '')
-  for (const sc of timelineScenes) {
-    mdLines.push(`### Adegan ${String(sc.order).padStart(2, '0')} · ${sc.title} (\`${sc.timecode}\`, ${sc.durationSec}d — ${sc.stageLabel})`)
-    mdLines.push(`- **Subjek & Aksi:** ${sc.subjectAction.trim() || '-'}`)
-    mdLines.push(`- **Latar / Lokasi:** ${sc.setting.trim() || '-'}`)
-    mdLines.push(`- **Kamera:** ${sc.shotSize}, ${sc.cameraAngle}, **${sc.cameraMotion}** (${sc.motionSpeed})`)
-    mdLines.push(`- **Audio:** ${project.audioMode === 'muted' ? 'Mute / tanpa audio' : sc.audioDetail.trim() || audioModeMeta.label}`)
-    mdLines.push(`- **Transisi:** ${sc.transition}`)
-    if (sc.assets.length > 0) {
-      mdLines.push(`- **Referensi:** ${sc.assets.map((x) => `${x.tag} (\`${x.path}\`)`).join(', ')}`)
-    }
-    mdLines.push('')
   }
 
   mdLines.push(
-    '## 5. Instruksi Eksekusi Akhir',
-    '1. Gunakan seluruh aturan visual global agar warna, wajah karakter, dan produk konsisten di semua adegan.',
-    '2. Kerjakan setiap adegan secara berurutan dari Adegan 01 sampai adegan terakhir sesuai durasi & transisi.',
-    `3. Pastikan hasil akhir berasio **${project.aspectRatio}** dengan total durasi sekitar **${totalDurationSec} detik** (24fps).`,
-    '4. Jika perlu dibagi menjadi beberapa klip render, gabungkan berurutan dengan transisi halus sehingga terasa satu video utuh.'
+    '',
+    '## 3. Instruksi Eksekusi',
+    '1. Jaga konsistensi visual subjek, produk, warna, dan gaya dari awal (0%) hingga akhir (100%).',
+    '2. Manfaatkan seluruh file referensi di folder `assets/` sesuai urutan dan catatan di atas.',
+    '3. Hasilkan video utuh sesuai arahan prompt hingga selesai.'
   )
 
   const masterBriefMd = mdLines.join('\n')
 
-  // 01-STORYBOARD-TIMELINE.json
-  const storyboardJson = JSON.stringify(
+  const manifestJson = JSON.stringify(
     {
-      schema: 'akun-muse-production-kit/v1',
+      schema: 'akun-muse-kit/v2',
       title: project.title,
-      storySummary: project.storySummary,
-      aspectRatio: project.aspectRatio,
-      audioMode: project.audioMode,
-      totalDurationSec,
-      visualStyle: {
-        cameraRig: rig.label,
-        lens: lens.label,
-        aperture: aperture.label,
-        lighting: lighting.label,
-        atmosphere: atmoNames,
-        consistencyRules: project.visualStyle.consistencyRules,
-        negativeRules: project.visualStyle.negativeRules
-      },
+      promptText: project.promptText,
       assets: assets.map((a) => ({
         tag: a.tag,
         file: a.zipRelPath,
-        role: a.role,
-        roleLabel: a.roleLabel,
-        applyToAllScenes: a.applyToAllScenes,
+        originalName: a.originalName,
+        mediaKind: a.mediaKind,
         note: a.note
-      })),
-      scenes: timelineScenes
+      }))
     },
     null,
     2
   )
 
-  // 02-PROMPT-PER-ADEGAN.txt
-  const perScenePromptsTxt = timelineScenes
-    .map((sc) => `${'='.repeat(64)}\n${sc.compiledPrompt}`)
-    .join('\n\n')
+  const refSummary =
+    assets.length > 0
+      ? ` dan ${assets.length} file referensi di folder "assets/" (${assets.map((a) => a.tag).join(', ')})`
+      : ''
 
-  // Pesan singkat untuk ditempel bersama upload ZIP di muse.ai
   const defaultHandoffPrompt = [
-    `Saya mengunggah paket produksi video lengkap: "${zipFileName}".`,
-    `Mohon baca file utama "00-INSTRUKSI-UTAMA-MUSE.md" (serta "01-STORYBOARD-TIMELINE.json" dan "02-PROMPT-PER-ADEGAN.txt") dan gunakan seluruh file referensi di dalam folder "assets/".`,
-    `Kerjakan alur video "${project.title}" secara lengkap dari awal (0%) hingga akhir (100%): ${timelineScenes.length} adegan, rasio ${project.aspectRatio}, total ${totalDurationSec} detik, konsisten dengan gaya kamera ${rig.label} (${lens.label} ${aperture.label}) dan pencahayaan ${lighting.label}.`
+    `Saya mengunggah paket "${zipFileName}".`,
+    `Mohon baca file "00-INSTRUKSI-MUSE.md"${refSummary}, lalu kerjakan video "${project.title}" secara lengkap dari awal (0%) hingga akhir (100%) sesuai instruksi berikut:`,
+    promptBody
   ].join('\n\n')
-
-  // Pastikan reference yang hilang tidak menyebabkan crash
-  void assetByMediaId
 
   return {
     slug,
     kitFolderName,
     zipFileName,
-    totalDurationSec,
     assets,
     masterBriefMd,
-    storyboardJson,
-    perScenePromptsTxt,
+    manifestJson,
     defaultHandoffPrompt
   }
 }

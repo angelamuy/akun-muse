@@ -1,26 +1,12 @@
 import { z } from 'zod'
 import {
-  ASPECT_RATIOS,
   DEFAULT_MUSE_URL,
-  DURATIONS,
   MAX_ALIAS_LEN,
   MIN_ALIAS_LEN,
   PROFILE_ICONS,
   ZOOM_MAX,
   ZOOM_MIN
 } from './constants'
-import {
-  APERTURES,
-  ATMOSPHERE_TAGS,
-  AUDIO_MODES,
-  CAMERA_ANGLES,
-  CAMERA_RIGS,
-  LENS_FOCALS,
-  LIGHTING_PRESETS,
-  MOTION_SPEEDS,
-  REFERENCE_ROLES,
-  SHOT_SIZES
-} from './cinema-catalog'
 import type { AppSettings, ViewBounds } from './types'
 
 export const idSchema = z.string().min(1).max(120)
@@ -65,51 +51,17 @@ export const storedSettingsSchema = z.object({
   assistDockOpen: z.boolean().default(true)
 })
 
-export const visualStyleSchema = z.object({
-  cameraRig: z.enum(CAMERA_RIGS.map((r) => r.id) as [string, ...string[]]),
-  lensFocal: z.enum(LENS_FOCALS.map((l) => l.id) as [string, ...string[]]),
-  aperture: z.enum(APERTURES.map((a) => a.id) as [string, ...string[]]),
-  lighting: z.enum(LIGHTING_PRESETS.map((l) => l.id) as [string, ...string[]]),
-  atmosphere: z.array(z.enum(ATMOSPHERE_TAGS.map((a) => a.id) as [string, ...string[]])).max(10),
-  consistencyRules: z.string().max(1000),
-  negativeRules: z.string().max(600)
-})
-
 export const projectReferenceSchema = z.object({
   mediaId: idSchema,
-  role: z.enum(REFERENCE_ROLES.map((r) => r.id) as [string, ...string[]]),
-  note: z.string().max(400),
-  applyToAllScenes: z.boolean()
-})
-
-export const workflowSceneSchema = z.object({
-  id: z.string().min(1).max(80),
-  stage: z.enum(['opening', 'buildup', 'climax', 'closing']),
-  title: z.string().max(100),
-  durationSec: z.number().refine((v): v is (typeof DURATIONS)[number] => (DURATIONS as readonly number[]).includes(v)),
-  subjectAction: z.string().max(1500),
-  setting: z.string().max(800),
-  cameraMotionId: z.string().min(1).max(60),
-  motionSpeed: z.enum(MOTION_SPEEDS.map((s) => s.id) as [string, ...string[]]),
-  shotSize: z.enum(SHOT_SIZES.map((s) => s.id) as [string, ...string[]]),
-  cameraAngle: z.enum(CAMERA_ANGLES.map((a) => a.id) as [string, ...string[]]),
-  transition: z.enum(['clean_cut', 'match_cut', 'single_take', 'whip_pan', 'dissolve', 'fade_black']),
-  audioDetail: z.string().max(600),
-  referenceMediaIds: z.array(idSchema).max(20)
+  note: z.string().max(400)
 })
 
 export const workflowProjectPatchSchema = z
   .object({
     title: z.string().trim().min(1).max(80).optional(),
-    storySummary: z.string().max(2000).optional(),
-    templateId: z.string().nullable().optional(),
-    aspectRatio: z.enum(ASPECT_RATIOS).optional(),
-    audioMode: z.enum(AUDIO_MODES.map((a) => a.id) as [string, ...string[]]).optional(),
-    visualStyle: visualStyleSchema.optional(),
-    scenes: z.array(workflowSceneSchema).min(1).max(20).optional(),
-    references: z.array(projectReferenceSchema).max(30).optional(),
+    promptText: z.string().max(12000).optional(),
+    references: z.array(projectReferenceSchema).max(40).optional(),
     customHandoffPrompt: z.string().max(4000).nullable().optional(),
-    currentStep: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(),
     lastPackageId: idSchema.nullable().optional(),
     assignedProfileId: idSchema.nullable().optional(),
     outputMediaId: idSchema.nullable().optional(),

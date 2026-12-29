@@ -2,20 +2,22 @@ import { useMemo, useState } from 'react'
 import {
   ArrowRight,
   Check,
-  CheckCircle2,
   Copy,
   FolderArchive,
   FolderOpen,
+  GripVertical,
   Radio,
-  RefreshCw
+  RefreshCw,
+  Send
 } from 'lucide-react'
 import { ASSIST_DOCK_WIDTH } from '../../../shared/constants'
 import { buildProductionKitManifest, pickBestAccountForProject } from '../../../shared/workflow-compiler'
 import { useAppStore } from '../store/useAppStore'
 
 /**
- * Dock Serah-Terima ZIP yang super simpel di kiri layar `muse.ai` (tidak menimpa WebContentsView!).
- * 3 langkah jelas: (1) Unggah ZIP → (2) Tempel Instruksi → (3) Tandai Dikerjakan / Selesai.
+ * Dock Serah-Terima `.ZIP` yang ringkas di sisi kiri `muse.ai` (276px).
+ * - Kartu `.ZIP` bisa langsung di-drag & drop ke halaman Muse atau folder lain.
+ * - Tombol 1-klik "Masukkan ZIP & Instruksi ke Muse" + checkbox opsional kirim otomatis.
  */
 export function StudioAssistDock(): React.JSX.Element {
   const snap = useAppStore((s) => s.snap)
@@ -25,9 +27,11 @@ export function StudioAssistDock(): React.JSX.Element {
   const navigate = useAppStore((s) => s.navigate)
   const showToast = useAppStore((s) => s.showToast)
 
-  const [copiedPath, setCopiedPath] = useState(false)
-  const [copiedPrompt, setCopiedPrompt] = useState(false)
   const [building, setBuilding] = useState(false)
+  const [injecting, setInjecting] = useState(false)
+  const [autoSend, setAutoSend] = useState(false)
+  const [copiedPrompt, setCopiedPrompt] = useState(false)
+  const [lastInjectMsg, setLastInjectMsg] = useState<string | null>(null)
 
   const project = snap.projects.find((p) => p.id === selectedProjectId) ?? snap.projects[0] ?? null
   const pkg = project?.lastPackageId ? snap.packages.find((k) => k.id === project.lastPackageId) ?? null : null
@@ -46,7 +50,7 @@ export function StudioAssistDock(): React.JSX.Element {
     try {
       const res = await window.akunMuse.workflow.buildZipPackage(project.id)
       if (res.ok && res.pkg) {
-        showToast(`Paket ZIP “${res.pkg.zipName}” dirakit ulang.`, 'success')
+        showToast(`Paket “${res.pkg.zipName}” siap diseret.`, 'success')
       } else {
         showToast(res.reason ?? 'Gagal merakit ZIP.', 'error')
       }
@@ -55,19 +59,23 @@ export function StudioAssistDock(): React.JSX.Element {
     }
   }
 
-  const copyZipPath = async (): Promise<void> => {
-    if (!pkg) return
-    await window.akunMuse.workflow.copyPackageZipPath(pkg.id)
-    setCopiedPath(true)
-    showToast('Path file ZIP disalin! Tekan Ctrl+V saat dialog unggah terbuka.', 'success')
-    setTimeout(() => setCopiedPath(false), 1800)
+  const injectNow = async (): Promise<void> => {
+    if (!project) return
+    setInjecting(true)
+    setLastInjectMsg(null)
+    try {
+      const res = await window.akunMuse.workflow.injectToMuse({ projectId: project.id, autoSend })
+      setLastInjectMsg(res.message)
+    } finally {
+      setInjecting(false)
+    }
   }
 
   const copyPrompt = async (): Promise<void> => {
     if (!handoffPrompt) return
     await window.akunMuse.workspace.copyText(handoffPrompt)
     setCopiedPrompt(true)
-    showToast('Instruksi disalin! Tekan Ctrl+V di kotak chat Muse.', 'success')
+    showToast('Instruksi disalin. Tekan Ctrl+V di kotak chat Muse.', 'success')
     setTimeout(() => setCopiedPrompt(false), 1800)
   }
 
@@ -75,14 +83,7 @@ export function StudioAssistDock(): React.JSX.Element {
     if (!activeProfile || !project) return
     const next = !(rt?.isRendering ?? false)
     await window.akunMuse.view.setRendering(activeProfile.id, next, next ? project.id : null)
-    showToast(next ? 'Akun dijaga tetap hidup selama Muse mengerjakan ZIP.' : 'Status render dimatikan.', 'info')
-  }
-
-  const markDone = async (): Promise<void> => {
-    if (!project) return
-    await window.akunMuse.workflow.updateProject(project.id, { status: 'done' })
-    if (activeProfile) await window.akunMuse.view.setRendering(activeProfile.id, false, null)
-    showToast(`Proyek “${project.title}” ditandai selesai!`, 'success')
+    showToast(next ? 'Akun ditahan tetap hidup.' : 'Tanda render dimatikan.', 'info')
   }
 
   const switchNextReady = async (): Promise<void> => {
@@ -92,16 +93,12 @@ export function StudioAssistDock(): React.JSX.Element {
       showToast('Tidak ada akun Siap lain saat ini.', 'info')
       return
     }
-    if (project) {
-      await window.akunMuse.workflow.launchPackageInMuse({ projectId: project.id, profileId: nextAcc.id })
-    } else {
-      await navigate('muse', { profileId: nextAcc.id })
-    }
+    await navigate('muse', { profileId: nextAcc.id })
   }
 
   return (
     <aside
-      aria-label="Dock Serah-Terima ZIP"
+      aria-label="Dock Paket ZIP"
       className="flex h-full shrink-0 flex-col border-r"
       style={{
         width: ASSIST_DOCK_WIDTH,
@@ -112,19 +109,19 @@ export function StudioAssistDock(): React.JSX.Element {
       <div className="flex shrink-0 items-center justify-between border-b px-3 py-2.5" style={{ borderColor: 'var(--border)' }}>
         <div className="flex items-center gap-1.5">
           <FolderArchive size={15} style={{ color: 'var(--accent)' }} />
-          <span className="text-[12px] font-bold">Serah-Terima ZIP</span>
+          <span className="text-[12px] font-bold">Paket ZIP</span>
         </div>
         <button
           type="button"
-          onClick={() => void navigate('workflow')}
+          onClick={() => void navigate('create')}
           className="text-[11px] font-semibold hover:underline"
           style={{ color: 'var(--accent)' }}
         >
-          Ubah Alur
+          Edit Paket
         </button>
       </div>
 
-      {/* Pilih Proyek */}
+      {/* Pilihan Paket */}
       <div className="border-b px-3 py-2.5" style={{ borderColor: 'var(--border)' }}>
         <select
           value={project?.id ?? ''}
@@ -144,135 +141,150 @@ export function StudioAssistDock(): React.JSX.Element {
       </div>
 
       {project && manifest ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5">
-          {/* Langkah 1: Upload ZIP */}
-          <div className="studio-card space-y-1.5 p-2.5">
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3 py-3">
+          {/* Kartu Drag & Drop ZIP */}
+          <div className="studio-card space-y-2 p-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold" style={{ color: 'var(--accent)' }}>
-                1. UNGGAH PAKET .ZIP
+              <span className="text-[10.5px] font-bold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                Seret ke Muse
               </span>
               <button
                 type="button"
                 disabled={building}
                 onClick={() => void rebuildZip()}
-                className="flex items-center gap-1 text-[10px] font-semibold hover:underline"
+                className="flex items-center gap-1 text-[10.5px] font-semibold hover:underline"
                 style={{ color: 'var(--text-muted)' }}
-                title="Rakit ulang folder & ZIP dari perubahan terbaru"
               >
                 <RefreshCw size={10} className={building ? 'animate-spin' : ''} /> Rakit Ulang
               </button>
             </div>
+
             {pkg && pkg.existsOnDisk ? (
-              <>
-                <div className="rounded-lg border px-2.5 py-2" style={{ background: 'var(--online-soft)', borderColor: 'var(--online)' }}>
-                  <div className="truncate text-[11.5px] font-bold" style={{ color: 'var(--online)' }} title={pkg.zipName}>
+              <div
+                draggable
+                onDragStart={(e) => {
+                  e.preventDefault()
+                  window.akunMuse.workflow.startDragZip(pkg.id)
+                }}
+                title="Tarik kartu ini langsung ke kolom unggah Muse atau folder komputer"
+                className="flex cursor-grab items-center gap-2 rounded-xl border p-2.5 select-none active:cursor-grabbing"
+                style={{
+                  background: 'var(--online-soft)',
+                  borderColor: 'var(--online)'
+                }}
+              >
+                <GripVertical size={15} className="shrink-0" style={{ color: 'var(--online)' }} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[11.5px] font-bold" style={{ color: 'var(--online)' }}>
                     {pkg.zipName}
                   </div>
-                  <div className="mt-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                    {(pkg.zipSizeBytes / 1024).toFixed(1)} KB · {pkg.sceneCount} adegan · {pkg.assetCount} bahan
+                  <div className="truncate text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    {(pkg.zipSizeBytes / 1024).toFixed(1)} KB · {pkg.assetCount} bahan
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => void copyZipPath()}
-                  className="btn-primary flex h-8.5 w-full items-center justify-center gap-1.5 rounded-xl text-[11.5px] font-semibold"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void window.akunMuse.workflow.revealPackageZip(pkg.id)
+                  }}
+                  title="Buka lokasi ZIP"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg hover:bg-[var(--card-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
                 >
-                  {copiedPath ? <Check size={13} /> : <Copy size={13} />}
-                  <span>{copiedPath ? 'Path ZIP Disalin!' : 'Salin Path File ZIP'}</span>
+                  <FolderOpen size={12} />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void window.akunMuse.workflow.revealPackageZip(pkg.id)}
-                  className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border text-[11.5px] font-semibold hover:bg-[var(--card-hover)]"
-                  style={{ borderColor: 'var(--border)' }}
-                >
-                  <FolderOpen size={13} /> Tampilkan ZIP (Drag &amp; Drop)
-                </button>
-              </>
+              </div>
             ) : (
               <button
                 type="button"
                 disabled={building}
                 onClick={() => void rebuildZip()}
-                className="btn-primary flex h-9 w-full items-center justify-center gap-1.5 rounded-xl text-[12px] font-semibold"
+                className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed text-[11.5px] font-semibold hover:bg-[var(--card-hover)]"
+                style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
               >
-                <FolderArchive size={14} /> {building ? 'Merakit ZIP…' : 'Rakit Paket ZIP Sekarang'}
+                <FolderArchive size={13} /> {building ? 'Merakit…' : 'Buat File ZIP Dulu'}
               </button>
             )}
           </div>
 
-          {/* Langkah 2: Tempel Instruksi */}
-          <div className="studio-card space-y-1.5 p-2.5">
-            <span className="text-[11px] font-bold" style={{ color: 'var(--accent)' }}>
-              2. KIRIM INSTRUKSI KE MUSE
-            </span>
+          {/* 1-Klik Kirim Otomatis */}
+          <div className="studio-card space-y-2 p-2.5">
+            <button
+              type="button"
+              disabled={injecting}
+              onClick={() => void injectNow()}
+              className="btn-primary flex h-9.5 w-full items-center justify-center gap-1.5 rounded-xl px-2 text-[11.5px] font-semibold"
+            >
+              <Send size={13} />
+              <span className="truncate">{injecting ? 'Memasukkan…' : 'Masukkan ZIP & Instruksi'}</span>
+            </button>
+
+            <label className="flex cursor-pointer items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              <input
+                type="checkbox"
+                checked={autoSend}
+                onChange={(e) => setAutoSend(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+              />
+              <span>Langsung tekan Kirim otomatis</span>
+            </label>
+
+            {lastInjectMsg && (
+              <p
+                className="rounded-lg border px-2 py-1.5 text-[10.5px] leading-snug"
+                style={{ background: 'var(--surface-subtle)', borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+              >
+                {lastInjectMsg}
+              </p>
+            )}
+
             <button
               type="button"
               onClick={() => void copyPrompt()}
-              className="flex h-8.5 w-full items-center justify-center gap-1.5 rounded-xl border text-[11.5px] font-semibold hover:bg-[var(--card-hover)]"
-              style={{ background: 'var(--surface-subtle)', borderColor: 'var(--border-strong)' }}
+              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border text-[11px] font-semibold hover:bg-[var(--card-hover)]"
+              style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
             >
-              {copiedPrompt ? <Check size={13} style={{ color: 'var(--online)' }} /> : <Copy size={13} />}
-              <span>{copiedPrompt ? 'Disalin! Tekan Ctrl+V di Muse' : 'Salin Instruksi (Ctrl+V)'}</span>
+              {copiedPrompt ? <Check size={12} style={{ color: 'var(--online)' }} /> : <Copy size={12} />}
+              <span>{copiedPrompt ? 'Disalin!' : 'Salin Instruksi'}</span>
             </button>
-            <div
-              className="max-h-24 overflow-y-auto rounded-lg border p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap"
-              style={{ background: 'var(--input-bg)', borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+          </div>
+
+          {/* Baris Aksi Cepat Bawah */}
+          <div className="mt-auto grid grid-cols-2 gap-1.5 pt-2">
+            <button
+              type="button"
+              onClick={() => void toggleRendering()}
+              className="flex h-8 items-center justify-center gap-1 rounded-xl border text-[11px] font-semibold"
+              style={
+                rt?.isRendering
+                  ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
+                  : { borderColor: 'var(--border)', color: 'var(--text)' }
+              }
             >
-              {handoffPrompt}
-            </div>
-          </div>
-
-          {/* Langkah 3: Status & Rotasi */}
-          <div className="studio-card space-y-1.5 p-2.5">
-            <span className="text-[11px] font-bold" style={{ color: 'var(--accent)' }}>
-              3. STATUS PENGERJAAN
-            </span>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => void toggleRendering()}
-                className="flex h-8 items-center justify-center gap-1 rounded-xl border text-[11px] font-semibold"
-                style={
-                  rt?.isRendering
-                    ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
-                    : { borderColor: 'var(--border)', color: 'var(--text)' }
-                }
-              >
-                <Radio size={12} className={rt?.isRendering ? 'animate-pulse-dot' : ''} />
-                <span>{rt?.isRendering ? 'Dikerjakan' : 'Tahan Hidup'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void markDone()}
-                className="flex h-8 items-center justify-center gap-1 rounded-xl border text-[11px] font-semibold hover:bg-[var(--online-soft)]"
-                style={{ borderColor: 'var(--online)', color: 'var(--online)' }}
-              >
-                <CheckCircle2 size={12} /> Selesai
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-auto space-y-1.5">
+              <Radio size={12} className={rt?.isRendering ? 'animate-pulse-dot' : ''} />
+              <span>{rt?.isRendering ? 'Dikerjakan' : 'Tahan Render'}</span>
+            </button>
             <button
               type="button"
               onClick={() => void switchNextReady()}
-              className="flex h-8.5 w-full items-center justify-center gap-1.5 rounded-xl border text-[11.5px] font-semibold hover:bg-[var(--card-hover)]"
-              style={{ borderColor: 'var(--border)' }}
+              className="flex h-8 items-center justify-center gap-1 rounded-xl border text-[11px] font-semibold hover:bg-[var(--card-hover)]"
+              style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
             >
-              <span>Pindah ke Akun Siap</span>
-              <ArrowRight size={13} />
+              <span>Akun Siap</span>
+              <ArrowRight size={12} />
             </button>
-            <p className="text-center text-[10px] leading-snug" style={{ color: 'var(--text-muted)' }}>
-              Video yang Anda unduh dari Muse otomatis tersimpan ke <strong>Paket &amp; Galeri</strong>.
-            </p>
           </div>
         </div>
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center px-4 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
-          <p>Belum ada proyek video.</p>
-          <button type="button" onClick={() => void navigate('workflow')} className="btn-primary mt-3 rounded-full px-4 py-1.5 text-[12px] font-semibold">
-            Buat Alur Produksi
+          <p>Belum ada paket.</p>
+          <button
+            type="button"
+            onClick={() => void navigate('create')}
+            className="btn-primary mt-3 rounded-full px-4 py-1.5 text-[12px] font-semibold"
+          >
+            Buat Paket
           </button>
         </div>
       )}

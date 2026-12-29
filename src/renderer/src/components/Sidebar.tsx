@@ -1,13 +1,12 @@
 import {
   Film,
   FolderArchive,
-  Layers,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Sparkles,
   Sun,
-  Users,
   Zap
 } from 'lucide-react'
 import { formatRemainingMs, MAX_PROFILES, SIDEBAR_COMPACT_WIDTH, SIDEBAR_WIDTH } from '../../../shared/constants'
@@ -33,10 +32,14 @@ export function Sidebar(): React.JSX.Element {
   const nowUtc = Date.now()
 
   const navItems = [
-    { id: 'workflow' as const, label: t(lang, 'navWorkflow'), icon: Layers },
+    { id: 'create' as const, label: t(lang, 'navCreate'), icon: Sparkles },
     { id: 'muse' as const, label: t(lang, 'navMuse'), icon: Film },
-    { id: 'packages' as const, label: t(lang, 'navPackages'), icon: FolderArchive, count: snap.packages.length || undefined },
-    { id: 'accounts' as const, label: t(lang, 'navAccounts'), icon: Users, count: snap.profiles.length || undefined }
+    {
+      id: 'manage' as const,
+      label: t(lang, 'navManage'),
+      icon: FolderArchive,
+      count: snap.packages.length || undefined
+    }
   ]
 
   const hibernateIdle = async (): Promise<void> => {
@@ -64,7 +67,7 @@ export function Sidebar(): React.JSX.Element {
             <div className="min-w-0">
               <div className="truncate text-[13.5px] font-bold leading-tight">{t(lang, 'appName')}</div>
               <div className="text-[10px] font-semibold tracking-wide" style={{ color: 'var(--accent)' }}>
-                {t(lang, 'studioTag')} · v3.1
+                {t(lang, 'studioTag')} · v3.2
               </div>
             </div>
           </div>

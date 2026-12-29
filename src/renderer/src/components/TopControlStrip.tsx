@@ -115,12 +115,12 @@ export function TopControlStrip(): React.JSX.Element {
 
       <button
         type="button"
-        onClick={() => void navigate('workflow')}
+        onClick={() => void navigate('create')}
         className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium hover:bg-[var(--card-hover)]"
         style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
       >
         <Layers size={13} />
-        <span className="hidden xl:inline">Alur Produksi</span>
+        <span className="hidden xl:inline">Buat Paket</span>
       </button>
 
       <div className="mx-0.5 h-4 w-px" style={{ background: 'var(--border)' }} />

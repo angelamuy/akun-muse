@@ -71,8 +71,7 @@ export class BackupManager {
       sha256: checksum,
       scopeJson: JSON.stringify({
         profiles: Array.isArray(payloadObj.profiles) ? payloadObj.profiles.length : 0,
-        projects: Array.isArray(payloadObj.studio_projects) ? payloadObj.studio_projects.length : 0,
-        shots: Array.isArray(payloadObj.studio_shots) ? payloadObj.studio_shots.length : 0,
+        projects: Array.isArray(payloadObj.workflow_projects) ? payloadObj.workflow_projects.length : 0,
         mediaRefs: opts.includeMediaIds?.length ?? 0
       }),
       encrypted,

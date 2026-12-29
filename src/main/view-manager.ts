@@ -1,8 +1,11 @@
+import { existsSync } from 'node:fs'
+import { promises as fs } from 'node:fs'
 import { BrowserWindow, WebContentsView, type Session, type WebContents } from 'electron'
 import { clampZoom } from '../shared/constants'
 import { isAuthOrMuseUrl } from '../shared/url-policy'
 import type {
   ExitRiskItem,
+  InjectToMuseResult,
   NavigateAction,
   OpenProfileResult,
   ProfileProtectionState,
@@ -539,16 +542,13 @@ export class ViewManager {
         this.deps.onShortcut?.({ type: 'open-profile-modal', mode: 'create' })
       } else if (!input.shift && key === '1') {
         event.preventDefault()
-        this.deps.onShortcut?.({ type: 'navigate', screen: 'workflow' })
+        this.deps.onShortcut?.({ type: 'navigate', screen: 'create' })
       } else if (!input.shift && key === '2') {
         event.preventDefault()
         this.deps.onShortcut?.({ type: 'navigate', screen: 'muse' })
       } else if (!input.shift && key === '3') {
         event.preventDefault()
-        this.deps.onShortcut?.({ type: 'navigate', screen: 'packages' })
-      } else if (!input.shift && key === '4') {
-        event.preventDefault()
-        this.deps.onShortcut?.({ type: 'navigate', screen: 'accounts' })
+        this.deps.onShortcut?.({ type: 'navigate', screen: 'manage' })
       } else if (!input.shift && key === 'pageup') {
         event.preventDefault()
         this.deps.onShortcut?.({ type: 'shortcut-cycle-profile', direction: -1 })
@@ -668,5 +668,185 @@ export class ViewManager {
       width: Math.max(0, Math.round(this.bounds.width)),
       height: Math.max(0, Math.round(this.bounds.height))
     })
+  }
+
+  /**
+   * Menyuntikkan file `.zip` + teks instruksi ke composer halaman `muse.ai` yang sedang aktif,
+   * lalu opsional menekan tombol Kirim secara otomatis setelah jeda singkat.
+   * Melaporkan hasil jujur `{ fileAttached, promptInserted, sent, message }`.
+   */
+  async injectZipAndPromptToActiveMuse(input: {
+    zipPath: string
+    zipName: string
+    promptText: string
+    autoSend: boolean
+  }): Promise<InjectToMuseResult> {
+    const lv = this.activeId ? this.views.get(this.activeId) : undefined
+    if (!lv || lv.view.webContents.isDestroyed()) {
+      return {
+        ok: false,
+        fileAttached: false,
+        promptInserted: false,
+        sent: false,
+        message: 'Buka halaman akun Muse terlebih dahulu.'
+      }
+    }
+
+    const wc = lv.view.webContents
+    const MAX_INJECT_BYTES = 80 * 1024 * 1024
+    let fileAttached = false
+    let oversized = false
+    let promptInserted = false
+    let sent = false
+
+    // 1. Lampirkan file ZIP (jika <= 80 MB) via DataTransfer ke <input type="file"> atau dropzone
+    if (existsSync(input.zipPath)) {
+      const stat = await fs.stat(input.zipPath).catch(() => null)
+      if (stat && stat.size > MAX_INJECT_BYTES) {
+        oversized = true
+      } else if (stat) {
+        try {
+          const zipBuf = await fs.readFile(input.zipPath)
+          const b64 = zipBuf.toString('base64')
+          const safeName = JSON.stringify(input.zipName)
+          const safeB64 = JSON.stringify(b64)
+          fileAttached = Boolean(
+            await wc.executeJavaScript(
+              `(() => {
+                try {
+                  const bin = atob(${safeB64});
+                  const bytes = new Uint8Array(bin.length);
+                  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                  const file = new File([bytes], ${safeName}, { type: 'application/zip' });
+                  const dt = new DataTransfer();
+                  dt.items.add(file);
+
+                  const inputs = Array.from(document.querySelectorAll('input[type="file"]'));
+                  if (inputs.length > 0) {
+                    const target = inputs[inputs.length - 1];
+                    target.files = dt.files;
+                    target.dispatchEvent(new Event('input', { bubbles: true }));
+                    target.dispatchEvent(new Event('change', { bubbles: true }));
+                    return true;
+                  }
+
+                  const dropTarget =
+                    document.querySelector('[data-testid*="drop" i], [role="textbox"], [contenteditable="true"], textarea, form, main') ||
+                    document.body;
+                  if (dropTarget) {
+                    for (const type of ['dragenter', 'dragover', 'drop']) {
+                      dropTarget.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+                    }
+                    return true;
+                  }
+                  return false;
+                } catch {
+                  return false;
+                }
+              })()`,
+              true
+            )
+          )
+        } catch {
+          fileAttached = false
+        }
+      }
+    }
+
+    // 2. Fokus composer & masukkan instruksi prompt
+    if (input.promptText.trim()) {
+      try {
+        const focusInfo = (await wc.executeJavaScript(
+          `(() => {
+            const ta = document.querySelector('textarea:not([disabled])');
+            if (ta) {
+              ta.focus();
+              const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+              if (setter) setter.call(ta, ${JSON.stringify(input.promptText)});
+              else ta.value = ${JSON.stringify(input.promptText)};
+              ta.dispatchEvent(new InputEvent('input', { bubbles: true, data: ${JSON.stringify(input.promptText)}, inputType: 'insertText' }));
+              ta.dispatchEvent(new Event('change', { bubbles: true }));
+              return { kind: 'textarea', ok: true };
+            }
+            const ce =
+              document.querySelector('[contenteditable="true"][role="textbox"]') ||
+              document.querySelector('[contenteditable="true"]');
+            if (ce) {
+              ce.focus();
+              return { kind: 'contenteditable', ok: true };
+            }
+            return { kind: 'none', ok: false };
+          })()`,
+          true
+        )) as { kind?: string; ok?: boolean }
+
+        if (focusInfo?.kind === 'textarea' && focusInfo.ok) {
+          promptInserted = true
+        } else if (focusInfo?.kind === 'contenteditable' && focusInfo.ok) {
+          await wc.insertText(input.promptText)
+          promptInserted = true
+        }
+      } catch {
+        promptInserted = false
+      }
+    }
+
+    // 3. Opsional tekan Kirim otomatis jika dicentang
+    if (input.autoSend && (fileAttached || promptInserted)) {
+      await new Promise((r) => setTimeout(r, 2500))
+      if (!wc.isDestroyed()) {
+        try {
+          sent = Boolean(
+            await wc.executeJavaScript(
+              `(() => {
+                const selectors = [
+                  'button[type="submit"]:not([disabled])',
+                  'button[aria-label*="send" i]:not([disabled])',
+                  'button[aria-label*="kirim" i]:not([disabled])',
+                  'button[title*="send" i]:not([disabled])',
+                  'button[title*="kirim" i]:not([disabled])'
+                ];
+                for (const sel of selectors) {
+                  const btn = document.querySelector(sel);
+                  if (btn) {
+                    btn.click();
+                    return true;
+                  }
+                }
+                const target = document.activeElement || document.querySelector('textarea:not([disabled]), [contenteditable="true"]');
+                if (target) {
+                  target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true, shiftKey: false }));
+                  return true;
+                }
+                return false;
+              })()`,
+              true
+            )
+          )
+        } catch {
+          sent = false
+        }
+      }
+    }
+
+    const parts: string[] = []
+    if (fileAttached) parts.push('ZIP dilampirkan')
+    else if (oversized) parts.push('ZIP > 80 MB (silakan seret manual kartu ZIP)')
+    else parts.push('ZIP gagal dilampirkan otomatis (silakan seret kartu ZIP)')
+
+    if (promptInserted) parts.push('instruksi dimasukkan')
+    else if (input.promptText.trim()) parts.push('instruksi disalin ke clipboard (tekan Ctrl+V)')
+
+    if (input.autoSend) {
+      parts.push(sent ? 'tombol Kirim ditekan' : 'silakan tekan Kirim manual')
+    }
+
+    return {
+      ok: fileAttached || promptInserted,
+      fileAttached,
+      promptInserted,
+      sent,
+      message: parts.join(' • ')
+    }
   }
 }

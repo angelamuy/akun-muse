@@ -7,16 +7,8 @@ import {
   MAX_PROFILES,
   SCHEMA_VERSION,
   clampZoom,
-  type AspectRatio,
   type ProfileIconName
 } from '../../shared/constants'
-import type { AudioMode } from '../../shared/cinema-catalog'
-import {
-  WORKFLOW_TEMPLATES,
-  createBlankScene,
-  createDefaultVisualStyle,
-  instantiateTemplateScenes
-} from '../../shared/workflow-templates'
 import { createDefaultSettings, storedSettingsSchema } from '../../shared/schemas'
 import type {
   AppSettings,
@@ -30,11 +22,8 @@ import type {
   ProfileRecord,
   ProjectReferenceAsset,
   ProjectStatus,
-  VisualStyleSpec,
   WorkflowProject,
-  WorkflowProjectPatch,
-  WorkflowScene,
-  WorkflowStep
+  WorkflowProjectPatch
 } from '../../shared/types'
 
 export interface WindowStateRow {
@@ -53,9 +42,9 @@ export interface OpenDbResult {
 }
 
 /**
- * Database lokal Akun Muse v3.1 (SQLite WAL bawaan Node 24 / Electron 45).
- * Migrasi non-destruktif v1 / v2 -> v3:
- * Seluruh profil login (`Muse 1`, `Muse 2`, dll.) tetap 100% utuh.
+ * Database lokal Akun Muse v3.2 (SQLite WAL bawaan Node 24 / Electron 45).
+ * Mempertahankan SCHEMA_VERSION = 3 dan tabel `workflow_projects` v3.1 apa adanya
+ * agar upgrade dari v3.1 -> v3.2 100% kompatibel tanpa kehilangan akun/sesi/proyek.
  */
 export class AppDatabase {
   readonly dbPath: string
@@ -190,8 +179,8 @@ export class AppDatabase {
         template_id TEXT,
         aspect_ratio TEXT NOT NULL DEFAULT '16:9',
         audio_mode TEXT NOT NULL DEFAULT 'synced_foley',
-        visual_style_json TEXT NOT NULL,
-        scenes_json TEXT NOT NULL,
+        visual_style_json TEXT NOT NULL DEFAULT '{}',
+        scenes_json TEXT NOT NULL DEFAULT '[]',
         references_json TEXT NOT NULL DEFAULT '[]',
         custom_handoff_prompt TEXT,
         current_step INTEGER NOT NULL DEFAULT 1,
@@ -261,8 +250,8 @@ export class AppDatabase {
     if (countRow.c > 0) return
 
     this.createWorkflowProject({
-      title: 'Iklan Produk Sinematik (Alur 100%)',
-      templateId: WORKFLOW_TEMPLATES[0].id
+      title: 'Proyek Video Pertama',
+      promptText: ''
     })
   }
 
@@ -505,41 +494,28 @@ export class AppDatabase {
   // Workflow Projects & Production ZIP Packages
   // -------------------------------------------------------------------------
 
+  private parseReferencesJson(raw: unknown): ProjectReferenceAsset[] {
+    try {
+      const parsed = JSON.parse(String(raw ?? '[]'))
+      if (!Array.isArray(parsed)) return []
+      return parsed
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && typeof item.mediaId === 'string')
+        .map((item) => ({
+          mediaId: String(item.mediaId),
+          note: typeof item.note === 'string' ? item.note : ''
+        }))
+    } catch {
+      return []
+    }
+  }
+
   private mapWorkflowProject(row: Record<string, unknown>): WorkflowProject {
-    let visualStyle: VisualStyleSpec
-    let scenes: WorkflowScene[]
-    let references: ProjectReferenceAsset[]
-    try {
-      visualStyle = {
-        ...createDefaultVisualStyle(),
-        ...(JSON.parse(String(row.visual_style_json)) as Partial<VisualStyleSpec>)
-      }
-    } catch {
-      visualStyle = createDefaultVisualStyle()
-    }
-    try {
-      scenes = JSON.parse(String(row.scenes_json)) as WorkflowScene[]
-    } catch {
-      scenes = [createBlankScene(0, 'opening', 8)]
-    }
-    try {
-      references = JSON.parse(String(row.references_json)) as ProjectReferenceAsset[]
-    } catch {
-      references = []
-    }
-    const stepNum = Math.min(5, Math.max(1, Number(row.current_step ?? 1))) as WorkflowStep
     return {
       id: String(row.id),
       title: String(row.title),
-      storySummary: String(row.story_summary ?? ''),
-      templateId: row.template_id === null ? null : String(row.template_id),
-      aspectRatio: String(row.aspect_ratio) as AspectRatio,
-      audioMode: String(row.audio_mode) as AudioMode,
-      visualStyle,
-      scenes,
-      references,
+      promptText: String(row.story_summary ?? ''),
+      references: this.parseReferencesJson(row.references_json),
       customHandoffPrompt: row.custom_handoff_prompt === null ? null : String(row.custom_handoff_prompt),
-      currentStep: stepNum,
       lastPackageId: row.last_package_id === null ? null : String(row.last_package_id),
       assignedProfileId: row.assigned_profile_id === null ? null : String(row.assigned_profile_id),
       outputMediaId: row.output_media_id === null ? null : String(row.output_media_id),
@@ -563,13 +539,7 @@ export class AppDatabase {
     return row ? this.mapWorkflowProject(row) : null
   }
 
-  createWorkflowProject(input: { title: string; templateId?: string | null }): WorkflowProject {
-    const tpl = input.templateId
-      ? WORKFLOW_TEMPLATES.find((t) => t.id === input.templateId)
-      : WORKFLOW_TEMPLATES[0]
-
-    const visualStyle = tpl ? { ...tpl.visualStyle, atmosphere: [...tpl.visualStyle.atmosphere] } : createDefaultVisualStyle()
-    const scenes = tpl ? instantiateTemplateScenes(tpl) : [createBlankScene(0, 'opening', 5), createBlankScene(1, 'buildup', 10), createBlankScene(2, 'closing', 5)]
+  createWorkflowProject(input: { title: string; promptText?: string }): WorkflowProject {
     const id = randomUUID()
     const now = Date.now()
     this.conn()
@@ -579,20 +549,9 @@ export class AppDatabase {
           visual_style_json, scenes_json, references_json, custom_handoff_prompt,
           current_step, last_package_id, assigned_profile_id, output_media_id, status,
           created_at_utc, updated_at_utc
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, 1, NULL, NULL, NULL, 'editing', ?, ?)`
+        ) VALUES (?, ?, ?, NULL, '16:9', 'synced_foley', '{}', '[]', '[]', NULL, 1, NULL, NULL, NULL, 'editing', ?, ?)`
       )
-      .run(
-        id,
-        input.title.trim() || 'Proyek Video Baru',
-        tpl?.storySummary ?? '',
-        tpl?.id ?? null,
-        tpl?.aspectRatio ?? '16:9',
-        tpl?.audioMode ?? 'synced_foley',
-        JSON.stringify(visualStyle),
-        JSON.stringify(scenes),
-        now,
-        now
-      )
+      .run(id, input.title.trim() || 'Proyek Video Baru', input.promptText ?? '', now, now)
     return this.getWorkflowProject(id)!
   }
 
@@ -603,23 +562,16 @@ export class AppDatabase {
     this.conn()
       .prepare(
         `UPDATE workflow_projects
-         SET title=?, story_summary=?, template_id=?, aspect_ratio=?, audio_mode=?,
-             visual_style_json=?, scenes_json=?, references_json=?, custom_handoff_prompt=?,
-             current_step=?, last_package_id=?, assigned_profile_id=?, output_media_id=?, status=?,
+         SET title=?, story_summary=?, references_json=?, custom_handoff_prompt=?,
+             last_package_id=?, assigned_profile_id=?, output_media_id=?, status=?,
              updated_at_utc=?
          WHERE id=?`
       )
       .run(
         patch.title !== undefined ? patch.title.trim() : existing.title,
-        patch.storySummary ?? existing.storySummary,
-        patch.templateId !== undefined ? patch.templateId : existing.templateId,
-        patch.aspectRatio ?? existing.aspectRatio,
-        patch.audioMode ?? existing.audioMode,
-        JSON.stringify(patch.visualStyle ?? existing.visualStyle),
-        JSON.stringify(patch.scenes ?? existing.scenes),
+        patch.promptText ?? existing.promptText,
         JSON.stringify(patch.references ?? existing.references),
         patch.customHandoffPrompt !== undefined ? patch.customHandoffPrompt : existing.customHandoffPrompt,
-        patch.currentStep ?? existing.currentStep,
         patch.lastPackageId !== undefined ? patch.lastPackageId : existing.lastPackageId,
         patch.assignedProfileId !== undefined ? patch.assignedProfileId : existing.assignedProfileId,
         patch.outputMediaId !== undefined ? patch.outputMediaId : existing.outputMediaId,
@@ -635,17 +587,11 @@ export class AppDatabase {
     if (!existing) throw new Error('Proyek tidak ditemukan')
     const created = this.createWorkflowProject({
       title: `${existing.title} (Salinan)`.slice(0, 80),
-      templateId: existing.templateId
+      promptText: existing.promptText
     })
     return this.updateWorkflowProject(created.id, {
-      storySummary: existing.storySummary,
-      aspectRatio: existing.aspectRatio,
-      audioMode: existing.audioMode,
-      visualStyle: existing.visualStyle,
-      scenes: existing.scenes,
       references: existing.references,
-      customHandoffPrompt: existing.customHandoffPrompt,
-      currentStep: 1
+      customHandoffPrompt: existing.customHandoffPrompt
     })
   }
 
@@ -918,8 +864,8 @@ export class AppDatabase {
             created_at_utc, updated_at_utc
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
-            title=excluded.title, story_summary=excluded.story_summary, visual_style_json=excluded.visual_style_json,
-            scenes_json=excluded.scenes_json, references_json=excluded.references_json, updated_at_utc=excluded.updated_at_utc`
+            title=excluded.title, story_summary=excluded.story_summary,
+            references_json=excluded.references_json, updated_at_utc=excluded.updated_at_utc`
         )
         for (const w of payload.workflow_projects as Array<Record<string, unknown>>) {
           wStmt.run(
@@ -929,8 +875,8 @@ export class AppDatabase {
             w.template_id === null || w.template_id === undefined ? null : String(w.template_id),
             String(w.aspect_ratio ?? '16:9'),
             String(w.audio_mode ?? 'synced_foley'),
-            String(w.visual_style_json),
-            String(w.scenes_json),
+            String(w.visual_style_json ?? '{}'),
+            String(w.scenes_json ?? '[]'),
             String(w.references_json ?? '[]'),
             w.custom_handoff_prompt === null || w.custom_handoff_prompt === undefined ? null : String(w.custom_handoff_prompt),
             Number(w.current_step ?? 1),

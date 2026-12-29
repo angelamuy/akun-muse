@@ -1,27 +1,12 @@
-import type { AspectRatio, ProfileIconName, ShotDuration } from './constants'
-import type {
-  ApertureId,
-  AtmosphereTagId,
-  AudioMode,
-  CameraAngleId,
-  CameraRigId,
-  LensFocalId,
-  LightingPresetId,
-  MotionSpeed,
-  ReferenceRole,
-  ShotSizeId
-} from './cinema-catalog'
+import type { ProfileIconName } from './constants'
 
 export type Language = 'id' | 'en'
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type PerformanceMode = 'balanced' | 'eco'
-export type AppScreen = 'workflow' | 'muse' | 'packages' | 'accounts'
-export type WorkflowStep = 1 | 2 | 3 | 4 | 5
+export type AppScreen = 'create' | 'muse' | 'manage'
 
 export type AuthState = 'unknown' | 'authenticated' | 'login_required'
 export type ProjectStatus = 'editing' | 'packaged' | 'in_muse' | 'rendering' | 'done'
-export type SceneStage = 'opening' | 'buildup' | 'climax' | 'closing'
-export type SceneTransition = 'clean_cut' | 'match_cut' | 'single_take' | 'whip_pan' | 'dissolve' | 'fade_black'
 export type AssetKind = 'output' | 'reference'
 export type MediaKind = 'image' | 'video' | 'audio' | 'other'
 export type DownloadState = 'not_local' | 'downloading' | 'saved_local' | 'interrupted'
@@ -55,51 +40,17 @@ export interface ProfileRecord {
   sourceLegacyId: string | null
 }
 
-export interface VisualStyleSpec {
-  cameraRig: CameraRigId
-  lensFocal: LensFocalId
-  aperture: ApertureId
-  lighting: LightingPresetId
-  atmosphere: AtmosphereTagId[]
-  consistencyRules: string
-  negativeRules: string
-}
-
 export interface ProjectReferenceAsset {
   mediaId: string
-  role: ReferenceRole
   note: string
-  applyToAllScenes: boolean
-}
-
-export interface WorkflowScene {
-  id: string
-  stage: SceneStage
-  title: string
-  durationSec: ShotDuration
-  subjectAction: string
-  setting: string
-  cameraMotionId: string
-  motionSpeed: MotionSpeed
-  shotSize: ShotSizeId
-  cameraAngle: CameraAngleId
-  transition: SceneTransition
-  audioDetail: string
-  referenceMediaIds: string[]
 }
 
 export interface WorkflowProject {
   id: string
   title: string
-  storySummary: string
-  templateId: string | null
-  aspectRatio: AspectRatio
-  audioMode: AudioMode
-  visualStyle: VisualStyleSpec
-  scenes: WorkflowScene[]
+  promptText: string
   references: ProjectReferenceAsset[]
   customHandoffPrompt: string | null
-  currentStep: WorkflowStep
   lastPackageId: string | null
   assignedProfileId: string | null
   outputMediaId: string | null
@@ -300,19 +251,21 @@ export interface OpenProfileResult {
   reason?: string
 }
 
+export interface InjectToMuseResult {
+  ok: boolean
+  fileAttached: boolean
+  promptInserted: boolean
+  sent: boolean
+  message: string
+}
+
 export type WorkflowProjectPatch = Partial<
   Pick<
     WorkflowProject,
     | 'title'
-    | 'storySummary'
-    | 'templateId'
-    | 'aspectRatio'
-    | 'audioMode'
-    | 'visualStyle'
-    | 'scenes'
+    | 'promptText'
     | 'references'
     | 'customHandoffPrompt'
-    | 'currentStep'
     | 'lastPackageId'
     | 'assignedProfileId'
     | 'outputMediaId'
@@ -340,21 +293,29 @@ export interface AkunMuseAPI {
     showContextMenu: (id: string) => Promise<void>
   }
   workflow: {
-    createProject: (input: { title: string; templateId?: string | null }) => Promise<WorkflowProject>
+    createProject: (input: { title: string; promptText?: string }) => Promise<WorkflowProject>
     updateProject: (id: string, patch: WorkflowProjectPatch) => Promise<WorkflowProject>
     duplicateProject: (id: string) => Promise<WorkflowProject>
     deleteProject: (id: string) => Promise<void>
     buildZipPackage: (projectId: string) => Promise<{ ok: boolean; pkg?: ProductionPackage; reason?: string }>
+    startDragZip: (packageId: string) => void
+    injectToMuse: (input: { projectId: string; autoSend: boolean }) => Promise<InjectToMuseResult>
     exportZipCopy: (packageId: string) => Promise<{ ok: boolean; filePath?: string }>
     revealPackageZip: (packageId: string) => Promise<void>
     openPackageFolder: (packageId: string) => Promise<void>
     copyPackageZipPath: (packageId: string) => Promise<string>
     deletePackage: (packageId: string) => Promise<void>
-    launchPackageInMuse: (input: { projectId: string; profileId?: string | null }) => Promise<{ ok: boolean; profileId?: string; packageId?: string; reason?: string }>
+    launchPackageInMuse: (input: {
+      projectId: string
+      profileId?: string | null
+      autoInject?: boolean
+      autoSend?: boolean
+    }) => Promise<{ ok: boolean; profileId?: string; packageId?: string; inject?: InjectToMuseResult; reason?: string }>
   }
   media: {
     importReferences: (profileId?: string | null) => Promise<{ imported: MediaItem[]; skipped: Array<{ name: string; reason: string }> }>
-    attachToProject: (mediaId: string, projectId: string, role: ReferenceRole) => Promise<void>
+    importDroppedFiles: (files: File[], profileId?: string | null) => Promise<{ imported: MediaItem[]; skipped: Array<{ name: string; reason: string }> }>
+    attachToProject: (mediaId: string, projectId: string) => Promise<void>
     delete: (mediaId: string) => Promise<void>
     copyPath: (mediaId: string) => Promise<string>
   }
@@ -406,6 +367,8 @@ export const IPC = {
   workflowDuplicateProject: 'workflow:duplicate-project',
   workflowDeleteProject: 'workflow:delete-project',
   workflowBuildZip: 'workflow:build-zip',
+  workflowStartDragZip: 'workflow:start-drag-zip',
+  workflowInjectToMuse: 'workflow:inject-to-muse',
   workflowExportZipCopy: 'workflow:export-zip-copy',
   workflowRevealZip: 'workflow:reveal-zip',
   workflowOpenFolder: 'workflow:open-folder',
@@ -413,6 +376,7 @@ export const IPC = {
   workflowDeletePackage: 'workflow:delete-package',
   workflowLaunchInMuse: 'workflow:launch-in-muse',
   mediaImportReferences: 'media:import-references',
+  mediaImportPaths: 'media:import-paths',
   mediaAttachToProject: 'media:attach-to-project',
   mediaDelete: 'media:delete',
   mediaCopyPath: 'media:copy-path',

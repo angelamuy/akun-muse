@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import {
   IPC,
   type AkunMuseAPI,
@@ -6,6 +6,7 @@ import {
   type AuthState,
   type BackupRecord,
   type CreateProfileInput,
+  type InjectToMuseResult,
   type MediaItem,
   type NavigateAction,
   type OpenProfileResult,
@@ -64,6 +65,11 @@ const api: AkunMuseAPI = {
         pkg?: ProductionPackage
         reason?: string
       }>,
+    startDragZip: (packageId) => {
+      ipcRenderer.send(IPC.workflowStartDragZip, packageId)
+    },
+    injectToMuse: (input) =>
+      ipcRenderer.invoke(IPC.workflowInjectToMuse, input) as Promise<InjectToMuseResult>,
     exportZipCopy: (packageId) =>
       ipcRenderer.invoke(IPC.workflowExportZipCopy, packageId) as Promise<{ ok: boolean; filePath?: string }>,
     revealPackageZip: (packageId) => ipcRenderer.invoke(IPC.workflowRevealZip, packageId) as Promise<void>,
@@ -75,6 +81,7 @@ const api: AkunMuseAPI = {
         ok: boolean
         profileId?: string
         packageId?: string
+        inject?: InjectToMuseResult
         reason?: string
       }>
   },
@@ -84,8 +91,23 @@ const api: AkunMuseAPI = {
         imported: MediaItem[]
         skipped: Array<{ name: string; reason: string }>
       }>,
-    attachToProject: (mediaId, projectId, role) =>
-      ipcRenderer.invoke(IPC.mediaAttachToProject, mediaId, projectId, role) as Promise<void>,
+    importDroppedFiles: (files: File[], profileId?: string | null) => {
+      const paths = files
+        .map((file) => {
+          try {
+            return webUtils.getPathForFile(file)
+          } catch {
+            return ''
+          }
+        })
+        .filter((p) => p.length > 0)
+      return ipcRenderer.invoke(IPC.mediaImportPaths, paths, profileId) as Promise<{
+        imported: MediaItem[]
+        skipped: Array<{ name: string; reason: string }>
+      }>
+    },
+    attachToProject: (mediaId, projectId) =>
+      ipcRenderer.invoke(IPC.mediaAttachToProject, mediaId, projectId) as Promise<void>,
     delete: (mediaId: string) => ipcRenderer.invoke(IPC.mediaDelete, mediaId) as Promise<void>,
     copyPath: (mediaId: string) => ipcRenderer.invoke(IPC.mediaCopyPath, mediaId) as Promise<string>
   },

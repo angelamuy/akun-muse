@@ -9,7 +9,7 @@ import { pickBestAccountForProject } from '../src/shared/workflow-compiler'
 const tempDirs: string[] = []
 
 function makeTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'akun-muse-v31-db-'))
+  const dir = mkdtempSync(join(tmpdir(), 'akun-muse-v32-db-'))
   tempDirs.push(dir)
   return dir
 }
@@ -18,8 +18,8 @@ afterEach(() => {
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-describe('Migrasi non-destruktif SQLite v1/v2 -> v3 (preservasi Muse 1 & Muse 2)', () => {
-  test('mempertahankan profil terautentikasi dari DB lama & membuat proyek workflow starter 4 adegan', () => {
+describe('Kompatibilitas mundur SQLite v1/v3.1 -> v3.2 (preservasi Muse 1 & Muse 2)', () => {
+  test('mempertahankan profil terautentikasi dari DB lama & membuat proyek starter v3.2', () => {
     const dir = makeTempDir()
     const dbPath = join(dir, 'akun-muse.sqlite')
 
@@ -74,18 +74,49 @@ describe('Migrasi non-destruktif SQLite v1/v2 -> v3 (preservasi Muse 1 & Muse 2)
 
     const projects = db.listWorkflowProjects()
     expect(projects).toHaveLength(1)
-    expect(projects[0].scenes).toHaveLength(4)
+    expect(projects[0].title).toBe('Proyek Video Pertama')
+    expect(projects[0].promptText).toBe('')
+    expect(projects[0].references).toEqual([])
 
-    // Pick best account skips cooldown
     db.setProfileCooldown('p1', Date.now() + 60_000, 'Limit')
     const picked = pickBestAccountForProject(db.listProfiles(), {}, null)
     expect(picked?.id).toBe('p2')
     db.close()
   })
+
+  test('membaca baris proyek v3.1 dengan format referensi lama { mediaId, role, note, applyToAllScenes }', () => {
+    const dir = makeTempDir()
+    const dbPath = join(dir, 'v31.sqlite')
+
+    const db = new AppDatabase(dbPath)
+    expect(db.open().corrupted).toBe(false)
+    db.close()
+
+    const raw = new DatabaseSync(dbPath)
+    raw.prepare(
+      `INSERT INTO workflow_projects (
+        id, title, story_summary, template_id, aspect_ratio, audio_mode,
+        visual_style_json, scenes_json, references_json, custom_handoff_prompt,
+        current_step, last_package_id, assigned_profile_id, output_media_id, status,
+        created_at_utc, updated_at_utc
+      ) VALUES (
+        'proj-v31', 'Proyek Lama v3.1', 'Prompt lama dari story_summary', 'tpl1', '16:9', 'synced_foley',
+        '{}', '[]', ?, NULL, 3, NULL, NULL, NULL, 'editing', 1000, 2000
+      )`
+    ).run(JSON.stringify([{ mediaId: 'm1', role: 'product', note: 'Botol kaca', applyToAllScenes: true }]))
+    raw.close()
+
+    const reopened = new AppDatabase(dbPath)
+    expect(reopened.open().corrupted).toBe(false)
+    const proj = reopened.getWorkflowProject('proj-v31')!
+    expect(proj.promptText).toBe('Prompt lama dari story_summary')
+    expect(proj.references).toEqual([{ mediaId: 'm1', note: 'Botol kaca' }])
+    reopened.close()
+  })
 })
 
-describe('CRUD Workflow Projects & Auto-Link Video Output', () => {
-  test('duplikasi proyek, tautan output video, dan batas 20 profil', () => {
+describe('CRUD Proyek & Auto-Link Video Output', () => {
+  test('duplikasi proyek, tautan output video, dan batas alias unik', () => {
     const dir = makeTempDir()
     const db = new AppDatabase(join(dir, 'workflow.sqlite'))
     expect(db.open().corrupted).toBe(false)
@@ -94,9 +125,15 @@ describe('CRUD Workflow Projects & Auto-Link Video Output', () => {
     expect(() => db.createProfileTransactional({ alias: 'utama', avatarColor: '#0064E0', icon: 'initials' })).toThrow()
 
     const orig = db.listWorkflowProjects()[0]
+    db.updateWorkflowProject(orig.id, {
+      promptText: 'Prompt contoh 15 detik',
+      references: [{ mediaId: 'm-ref-1', note: 'Produk utama' }]
+    })
+
     const dup = db.duplicateWorkflowProject(orig.id)
     expect(dup.title).toContain('Salinan')
-    expect(dup.scenes.length).toBe(orig.scenes.length)
+    expect(dup.promptText).toBe('Prompt contoh 15 detik')
+    expect(dup.references).toEqual([{ mediaId: 'm-ref-1', note: 'Produk utama' }])
 
     const vid = db.insertMedia({
       profileId: p1.id,

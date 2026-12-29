@@ -1,4 +1,4 @@
-export const APP_VERSION = '3.1.0'
+export const APP_VERSION = '3.2.0'
 export const SCHEMA_VERSION = 3
 
 export const DEFAULT_MUSE_URL = 'https://muse.ai'
@@ -52,7 +52,7 @@ export const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]
 export const SIDEBAR_WIDTH = 228
 export const SIDEBAR_COMPACT_WIDTH = 64
 export const TOP_STRIP_HEIGHT = 46
-export const ASSIST_DOCK_WIDTH = 308
+export const ASSIST_DOCK_WIDTH = 276
 export const MAIN_WINDOW_WIDTH = 1366
 export const MAIN_WINDOW_HEIGHT = 768
 export const MAIN_WINDOW_MIN_WIDTH = 960

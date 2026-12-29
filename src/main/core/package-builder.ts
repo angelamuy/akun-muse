@@ -8,9 +8,8 @@ import type { MediaManager } from './media-manager'
 import { createZipArchive, type ZipInputEntry } from './zip-builder'
 
 /**
- * Merakit seluruh alur produksi video (0% -> 100%) + referensi media
- * ke dalam satu folder terstruktur lalu mengompresnya menjadi file `.zip`
- * siap diunggah langsung ke akun `muse.ai`.
+ * Merakit prompt teks utuh + seluruh bahan referensi multimodal ke dalam folder rapi,
+ * lalu mengompresnya menjadi file `.zip` siap di-drag & drop atau disuntikkan ke `muse.ai`.
  */
 export class PackageBuilder {
   private readonly db: AppDatabase
@@ -27,8 +26,10 @@ export class PackageBuilder {
 
   async buildForProject(projectId: string): Promise<{ ok: boolean; pkg?: ProductionPackage; reason?: string }> {
     const project: WorkflowProject | null = this.db.getWorkflowProject(projectId)
-    if (!project) return { ok: false, reason: 'Proyek alur produksi tidak ditemukan.' }
-    if (project.scenes.length === 0) return { ok: false, reason: 'Tambahkan minimal 1 adegan sebelum merakit ZIP.' }
+    if (!project) return { ok: false, reason: 'Proyek tidak ditemukan.' }
+    if (!project.promptText.trim() && project.references.length === 0) {
+      return { ok: false, reason: 'Isi prompt teks atau tambahkan minimal 1 bahan referensi terlebih dahulu.' }
+    }
 
     const mediaList = this.media.listWithDiskStatus()
     const manifest = buildProductionKitManifest(project, mediaList)
@@ -44,17 +45,14 @@ export class PackageBuilder {
     await fs.mkdir(assetsDir, { recursive: true })
 
     const briefBuf = Buffer.from(manifest.masterBriefMd, 'utf8')
-    const jsonBuf = Buffer.from(manifest.storyboardJson, 'utf8')
-    const promptsBuf = Buffer.from(manifest.perScenePromptsTxt, 'utf8')
+    const jsonBuf = Buffer.from(manifest.manifestJson, 'utf8')
 
-    await fs.writeFile(path.join(kitDir, '00-INSTRUKSI-UTAMA-MUSE.md'), briefBuf)
-    await fs.writeFile(path.join(kitDir, '01-STORYBOARD-TIMELINE.json'), jsonBuf)
-    await fs.writeFile(path.join(kitDir, '02-PROMPT-PER-ADEGAN.txt'), promptsBuf)
+    await fs.writeFile(path.join(kitDir, '00-INSTRUKSI-MUSE.md'), briefBuf)
+    await fs.writeFile(path.join(kitDir, '01-MANIFEST.json'), jsonBuf)
 
     const zipEntries: ZipInputEntry[] = [
-      { name: '00-INSTRUKSI-UTAMA-MUSE.md', data: briefBuf, method: 'deflate' },
-      { name: '01-STORYBOARD-TIMELINE.json', data: jsonBuf, method: 'deflate' },
-      { name: '02-PROMPT-PER-ADEGAN.txt', data: promptsBuf, method: 'deflate' }
+      { name: '00-INSTRUKSI-MUSE.md', data: briefBuf, method: 'deflate' },
+      { name: '01-MANIFEST.json', data: jsonBuf, method: 'deflate' }
     ]
 
     let copiedAssetCount = 0
@@ -83,9 +81,9 @@ export class PackageBuilder {
       zipPath,
       zipName: manifest.zipFileName,
       zipSizeBytes: zipBuf.length,
-      sceneCount: project.scenes.length,
+      sceneCount: 1,
       assetCount: copiedAssetCount,
-      totalDurationSec: manifest.totalDurationSec
+      totalDurationSec: 0
     })
 
     this.db.updateWorkflowProject(project.id, {
