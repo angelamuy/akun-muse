@@ -671,6 +671,33 @@ export class ViewManager {
   }
 
   /**
+   * Menunggu halaman `muse.ai` selesai dimuat (maks `timeoutMs`) + jeda singkat SPA render
+   * sebelum melakukan auto-inject `.zip` dan instruksi.
+   */
+  async waitUntilReadyForInject(profileId: string, timeoutMs = 4500): Promise<void> {
+    const lv = this.views.get(profileId)
+    if (!lv || lv.view.webContents.isDestroyed()) return
+    const wc = lv.view.webContents
+    if (lv.loading || wc.isLoading()) {
+      await new Promise<void>((resolve) => {
+        let done = false
+        const finish = (): void => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          wc.removeListener('did-stop-loading', finish)
+          wc.removeListener('destroyed', finish)
+          resolve()
+        }
+        const timer = setTimeout(finish, timeoutMs)
+        wc.once('did-stop-loading', finish)
+        wc.once('destroyed', finish)
+      })
+    }
+    await new Promise((r) => setTimeout(r, 700))
+  }
+
+  /**
    * Menyuntikkan file `.zip` + teks instruksi ke composer halaman `muse.ai` yang sedang aktif,
    * lalu opsional menekan tombol Kirim secara otomatis setelah jeda singkat.
    * Melaporkan hasil jujur `{ fileAttached, promptInserted, sent, message }`.

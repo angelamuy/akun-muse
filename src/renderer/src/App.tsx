@@ -11,7 +11,6 @@ import {
   ReloadRiskModal
 } from './components/modals'
 import { Sidebar } from './components/Sidebar'
-import { StudioAssistDock } from './components/StudioAssistDock'
 import { TopControlStrip } from './components/TopControlStrip'
 import { useShortcuts } from './hooks/useShortcuts'
 import { useViewportSync } from './hooks/useViewportSync'
@@ -125,7 +124,6 @@ export default function App(): React.JSX.Element {
           <div className="flex min-h-0 flex-1 flex-col">
             <TopControlStrip />
             <div className="flex min-h-0 flex-1 overflow-hidden">
-              {snap.settings.assistDockOpen && <StudioAssistDock />}
               <div
                 ref={viewportRef}
                 id="muse-viewport"

@@ -5,10 +5,8 @@ import {
   CheckCircle2,
   Clock,
   Home,
-  Layers,
   Lock,
   Minus,
-  PanelLeft,
   Plus,
   Radio,
   RotateCw
@@ -23,7 +21,6 @@ export function TopControlStrip(): React.JSX.Element {
   const selectedProfileId = useAppStore((s) => s.selectedProfileId)
   const selectedProjectId = useAppStore((s) => s.selectedProjectId)
   const navigate = useAppStore((s) => s.navigate)
-  const updateSettings = useAppStore((s) => s.updateSettings)
   const showToast = useAppStore((s) => s.showToast)
 
   const [cooldownMenuOpen, setCooldownMenuOpen] = useState(false)
@@ -32,7 +29,6 @@ export function TopControlStrip(): React.JSX.Element {
   const rt = selectedProfileId ? snap.runtime[selectedProfileId] : undefined
   const zoom = profile?.zoomFactor ?? 1
   const url = rt?.currentUrl || profile?.lastUrl || snap.settings.baseUrl
-  const dockOpen = snap.settings.assistDockOpen
 
   const doNav = (action: 'back' | 'forward' | 'reload' | 'home'): void => {
     void window.akunMuse.view.navigate(action)
@@ -98,33 +94,6 @@ export function TopControlStrip(): React.JSX.Element {
       className="relative z-20 flex shrink-0 items-center gap-1.5 border-b px-2.5"
       style={{ background: 'var(--surface)', borderColor: 'var(--border)', height: TOP_STRIP_HEIGHT }}
     >
-      <button
-        type="button"
-        onClick={() => void updateSettings({ assistDockOpen: !dockOpen })}
-        className="flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-semibold"
-        style={
-          dockOpen
-            ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
-            : { borderColor: 'var(--border)', color: 'var(--text-muted)' }
-        }
-        title="Tampilkan / sembunyikan Dock Paket ZIP"
-      >
-        <PanelLeft size={13} />
-        <span className="hidden lg:inline">Dock ZIP</span>
-      </button>
-
-      <button
-        type="button"
-        onClick={() => void navigate('create')}
-        className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium hover:bg-[var(--card-hover)]"
-        style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
-      >
-        <Layers size={13} />
-        <span className="hidden xl:inline">Buat Paket</span>
-      </button>
-
-      <div className="mx-0.5 h-4 w-px" style={{ background: 'var(--border)' }} />
-
       <button type="button" aria-label="Kembali" disabled={!rt?.canGoBack} onClick={() => doNav('back')} className={btn}>
         <ArrowLeft size={14} />
       </button>

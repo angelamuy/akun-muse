@@ -518,7 +518,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     emitUiCommand(ctx, { type: 'navigate', screen: 'muse', profileId: chosen.id, projectId: project.id })
 
     if (payload.autoInject) {
-      await new Promise((r) => setTimeout(r, 1200))
+      await ctx.views.waitUntilReadyForInject(chosen.id)
       const injectRes = await ctx.views.injectZipAndPromptToActiveMuse({
         zipPath: pkg.zipPath,
         zipName: pkg.zipName,

@@ -1,45 +1,5 @@
 import type { MediaItem, ProfileRecord, ProfileRuntimeStatus, RuntimeMap, WorkflowProject } from './types'
 
-export interface QuickPromptExample {
-  id: string
-  label: string
-  title: string
-  prompt: string
-}
-
-export const QUICK_PROMPT_EXAMPLES: ReadonlyArray<QuickPromptExample> = [
-  {
-    id: 'product-ad',
-    label: 'Iklan Produk',
-    title: 'Iklan Produk Ringkas',
-    prompt:
-      'Buat video iklan produk sinematik berdurasi 15 detik, rasio 16:9.\n' +
-      '0–4d (Pembuka): Close-up produk utama di atas meja batu gelap dengan cahaya samping hangat dan embun lembut.\n' +
-      '4–11d (Inti): Kamera dolly-in perlahan mengitari produk, menyorot detail tekstur dan pantulan cahaya bersih.\n' +
-      '11–15d (Penutup): Shot hero rapi dengan ruang kosong untuk logo, musik ambient elegan dan suara foley halus.'
-  },
-  {
-    id: 'short-story',
-    label: 'Cerita Pendek',
-    title: 'Cerita Pendek Sinematik',
-    prompt:
-      'Buat video cerita pendek berdurasi 20 detik, rasio 16:9, suasana hangat sore hari.\n' +
-      '0–6d (Pembuka): Karakter utama berjalan di jalanan kota dengan cahaya matahari sore dan efek bokeh lembut.\n' +
-      '6–14d (Inti): Karakter berhenti, menoleh ke arah kamera sambil tersenyum tenang, kamera mengikuti dari samping.\n' +
-      '14–20d (Penutup): Kamera menjauh perlahan memperlihatkan langit senja, transisi halus ke fade out.'
-  },
-  {
-    id: 'reels-vertical',
-    label: 'Reels 9:16',
-    title: 'Video Reels 9:16',
-    prompt:
-      'Buat video vertikal Reels 9:16 berdurasi 12 detik yang dinamis dan modern.\n' +
-      '0–3d (Hook): Gerakan whip-pan cepat membuka subjek utama di tengah frame dengan pencahayaan kontras bersih.\n' +
-      '3–9d (Highlight): 2 potongan cepat menampilkan detail penting subjek dengan gerak halus dan konsisten.\n' +
-      '9–12d (Penutup): Pose akhir stabil di tengah layar dengan suasana energetik dan audio ritmis ringan.'
-  }
-]
-
 export interface PackagedAssetEntry {
   mediaId: string
   tag: string

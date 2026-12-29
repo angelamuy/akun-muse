@@ -4,15 +4,13 @@ import {
   FileAudio,
   FileVideo,
   FolderArchive,
-  FolderOpen,
-  GripVertical,
   Image as ImageIcon,
   Plus,
   Trash2,
   Upload,
   X
 } from 'lucide-react'
-import { QUICK_PROMPT_EXAMPLES, pickBestAccountForProject } from '../../../shared/workflow-compiler'
+import { pickBestAccountForProject } from '../../../shared/workflow-compiler'
 import type { MediaItem, WorkflowProject } from '../../../shared/types'
 import { useAppStore } from '../store/useAppStore'
 
@@ -23,10 +21,10 @@ function mediaIcon(kind: MediaItem['mediaKind']) {
 }
 
 /**
- * Halaman utama ultra-simpel Akun Muse v3.2:
+ * Halaman utama ultra-simpel Akun Muse v3.2.1:
  * 1) Prompt alur video (0% → 100%)
  * 2) Bahan referensi multimodal (drag & drop / pilih file)
- * 3) Rakit `.ZIP` (bisa langsung diseret ke Muse) atau kirim otomatis ke akun `muse.ai`.
+ * 3) Kirim ke Muse (rakit `.ZIP` otomatis & buka `muse.ai`)
  */
 export function CreatePackageView(): React.JSX.Element {
   const snap = useAppStore((s) => s.snap)
@@ -36,7 +34,6 @@ export function CreatePackageView(): React.JSX.Element {
 
   const project: WorkflowProject | null =
     snap.projects.find((p) => p.id === selectedProjectId) ?? snap.projects[0] ?? null
-  const pkg = project?.lastPackageId ? snap.packages.find((k) => k.id === project.lastPackageId) ?? null : null
 
   const [titleDraft, setTitleDraft] = useState('')
   const [promptDraft, setPromptDraft] = useState('')
@@ -44,7 +41,6 @@ export function CreatePackageView(): React.JSX.Element {
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const [targetProfileId, setTargetProfileId] = useState<string>('')
   const [autoSend, setAutoSend] = useState(false)
-  const [busyBuild, setBusyBuild] = useState(false)
   const [busyLaunch, setBusyLaunch] = useState(false)
 
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -163,22 +159,6 @@ export function CreatePackageView(): React.JSX.Element {
     await window.akunMuse.workflow.updateProject(project.id, { references: nextRefs })
   }
 
-  const buildZipOnly = async (): Promise<void> => {
-    if (!project) return
-    setBusyBuild(true)
-    try {
-      await flushSaveNow()
-      const res = await window.akunMuse.workflow.buildZipPackage(project.id)
-      if (res.ok && res.pkg) {
-        showToast(`ZIP “${res.pkg.zipName}” siap diseret ke Muse!`, 'success')
-      } else {
-        showToast(res.reason ?? 'Gagal membuat file ZIP.', 'error')
-      }
-    } finally {
-      setBusyBuild(false)
-    }
-  }
-
   const buildAndLaunch = async (): Promise<void> => {
     if (!project) return
     setBusyLaunch(true)
@@ -201,13 +181,6 @@ export function CreatePackageView(): React.JSX.Element {
     } finally {
       setBusyLaunch(false)
     }
-  }
-
-  const applyExample = (exTitle: string, exPrompt: string): void => {
-    if (!project) return
-    setTitleDraft(exTitle)
-    setPromptDraft(exPrompt)
-    scheduleSave(project.id, exTitle, exPrompt)
   }
 
   if (!project) {
@@ -271,21 +244,7 @@ export function CreatePackageView(): React.JSX.Element {
 
         {/* Card 1: Prompt Alur Video */}
         <section className="studio-card space-y-3 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-[14px] font-bold">1. Prompt Alur Video</h1>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {QUICK_PROMPT_EXAMPLES.map((ex) => (
-                <button
-                  key={ex.id}
-                  type="button"
-                  onClick={() => applyExample(ex.title, ex.prompt)}
-                  className="chip rounded-full px-2.5 py-1 text-[11px] font-medium"
-                >
-                  {ex.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <h1 className="text-[14px] font-bold">1. Prompt Alur Video</h1>
 
           <input
             type="text"
@@ -397,10 +356,10 @@ export function CreatePackageView(): React.JSX.Element {
           )}
         </section>
 
-        {/* Card 3: Rakit .ZIP & Kirim ke Muse */}
+        {/* Card 3: Kirim ke Muse */}
         <section className="studio-card space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-[14px] font-bold">3. Rakit .ZIP &amp; Kirim ke Muse</h2>
+            <h2 className="text-[14px] font-bold">3. Kirim ke Muse</h2>
             {snap.profiles.length > 0 && (
               <select
                 aria-label="Pilih akun Muse tujuan"
@@ -427,63 +386,15 @@ export function CreatePackageView(): React.JSX.Element {
             <span>Langsung kirim otomatis di Muse setelah ZIP &amp; instruksi dimasukkan</span>
           </label>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={busyLaunch || busyBuild}
-              onClick={() => void buildAndLaunch()}
-              className="btn-primary flex h-10 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-[13px] font-semibold"
-            >
-              <span>{busyLaunch ? 'Menyiapkan & Membuka…' : 'Buat ZIP & Buka di Muse'}</span>
-              <ArrowRight size={15} />
-            </button>
-            <button
-              type="button"
-              disabled={busyBuild || busyLaunch}
-              onClick={() => void buildZipOnly()}
-              className="flex h-10 items-center justify-center gap-1.5 rounded-xl border px-4 text-[12.5px] font-semibold hover:bg-[var(--card-hover)]"
-              style={{ borderColor: 'var(--border-strong)', background: 'var(--surface-subtle)' }}
-            >
-              <FolderArchive size={15} />
-              <span>{busyBuild ? 'Merakit…' : 'Buat ZIP Saja'}</span>
-            </button>
-          </div>
-
-          {pkg && pkg.existsOnDisk && (
-            <div
-              draggable
-              onDragStart={(e) => {
-                e.preventDefault()
-                window.akunMuse.workflow.startDragZip(pkg.id)
-              }}
-              title="Tarik kartu ZIP ini langsung ke Muse atau folder lain"
-              className="flex cursor-grab items-center gap-3 rounded-xl border p-3 select-none active:cursor-grabbing"
-              style={{ background: 'var(--online-soft)', borderColor: 'var(--online)' }}
-            >
-              <GripVertical size={18} className="shrink-0" style={{ color: 'var(--online)' }} />
-              <FolderArchive size={20} className="shrink-0" style={{ color: 'var(--online)' }} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-bold" style={{ color: 'var(--online)' }}>
-                  {pkg.zipName}
-                </div>
-                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  {(pkg.zipSizeBytes / 1024).toFixed(1)} KB · {pkg.assetCount} bahan · Seret langsung ke Muse atau folder
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  void window.akunMuse.workflow.revealPackageZip(pkg.id)
-                }}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border hover:bg-[var(--card-hover)]"
-                style={{ borderColor: 'var(--border)', background: 'var(--surface)', color: 'var(--text)' }}
-                title="Buka di Explorer"
-              >
-                <FolderOpen size={14} />
-              </button>
-            </div>
-          )}
+          <button
+            type="button"
+            disabled={busyLaunch}
+            onClick={() => void buildAndLaunch()}
+            className="btn-primary flex h-10 w-full items-center justify-center gap-2 rounded-xl px-4 text-[13px] font-semibold"
+          >
+            <span>{busyLaunch ? 'Menyiapkan & Membuka…' : 'Buat ZIP & Buka di Muse'}</span>
+            <ArrowRight size={15} />
+          </button>
         </section>
       </div>
     </div>
