@@ -4,7 +4,6 @@ export const SCHEMA_VERSION = 3
 export const DEFAULT_MUSE_URL = 'https://muse.ai'
 export const OAUTH_POPUP_WIDTH = 520
 export const OAUTH_POPUP_HEIGHT = 680
-export const RELATIVE_TIME_TICK_MS = 60_000
 export const AUTH_POPUP_HOSTS = [
   'accounts.google.com',
   'accounts.youtube.com',
@@ -22,9 +21,6 @@ export const AUTH_POPUP_HOSTS = [
 export const MAX_PROFILES = 20
 export const MIN_ALIAS_LEN = 1
 export const MAX_ALIAS_LEN = 50
-export const MAX_PROJECT_NAME_LEN = 60
-export const MAX_SHOT_TITLE_LEN = 80
-export const MAX_PROMPT_LEN = 4000
 
 /** Batas minimal ruang kosong disk sebelum unduhan/impor baru dihentikan (256 MB). */
 export const MIN_FREE_DISK_BYTES = 256 * 1024 * 1024
@@ -61,12 +57,6 @@ export const MAIN_WINDOW_MIN_HEIGHT = 600
 export const DATA_ROOT_NAME = 'Akun Muse'
 export const DATA_VERSION_DIR = 'v2'
 export const LEGACY_WORKSPACE_FILE = 'workspace-data.json'
-
-export const ASPECT_RATIOS = ['16:9', '9:16', '1:1', '21:9', '4:3', '3:4'] as const
-export type AspectRatio = (typeof ASPECT_RATIOS)[number]
-
-export const DURATIONS = [5, 8, 10, 15, 20, 30] as const
-export type ShotDuration = (typeof DURATIONS)[number]
 
 export const COOLDOWN_PRESETS_MINUTES = [60, 180, 360, 720, 1440] as const
 
