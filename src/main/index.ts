@@ -150,6 +150,19 @@ async function bootstrap(): Promise<void> {
     const recoveredCount = db.recoverPendingSendingJobsOnStartup()
     if (recoveredCount > 0) void logger.log('recovery.uncertain_jobs')
     db.runRetentionAndRollup()
+    // Sinkronkan status login awal hanya dari metadata cookie (tanpa membaca nilai cookie)
+    for (const p of db.listProfiles()) {
+      if (p.authState !== 'authenticated') {
+        const hasAuth = await sessions.detectAuthenticatedFromCookies(p.id)
+        if (hasAuth) {
+          db.setProfileAuthState(p.id, 'authenticated')
+          db.resolveActivitiesByType('login_required', p.id)
+        }
+      }
+    }
+    if (db.listProfiles().every((p) => p.authState !== 'login_required')) {
+      db.resolveActivitiesByType('login_required')
+    }
   }
 
   views = new ViewManager({
@@ -177,6 +190,23 @@ async function bootstrap(): Promise<void> {
       if (!db || db.isCorrupted()) return
       try {
         db.updateProfile(profileId, patch)
+      } catch {
+        // ignore if deleted concurrently
+      }
+    },
+    onAuthStateDetected: (profileId, state) => {
+      if (!db || db.isCorrupted()) return
+      try {
+        const current = db.getProfile(profileId)
+        if (!current || current.authState === state) return
+        db.setProfileAuthState(profileId, state)
+        if (state === 'authenticated') {
+          db.resolveActivitiesByType('login_required', profileId)
+          if (db.listProfiles().every((p) => p.authState !== 'login_required')) {
+            db.resolveActivitiesByType('login_required')
+          }
+        }
+        if (ctx) emitSnapshotChanged(ctx)
       } catch {
         // ignore if deleted concurrently
       }
@@ -216,7 +246,13 @@ async function bootstrap(): Promise<void> {
     isOnline: () => net.isOnline(),
     getDiskWarnLatched: () => !db?.isCorrupted() && db?.getMeta('disk_warn_latched') === '1',
     setDiskWarnLatched: (warned) => {
-      if (db && !db.isCorrupted()) db.setMeta('disk_warn_latched', warned ? '1' : '0')
+      if (db && !db.isCorrupted()) {
+        db.setMeta('disk_warn_latched', warned ? '1' : '0')
+        if (!warned) {
+          db.resolveActivitiesByType('disk_low')
+          if (ctx) emitSnapshotChanged(ctx)
+        }
+      }
     },
     onDiskLowWarning: (freeBytes) => {
       if (!db || db.isCorrupted()) return
@@ -298,6 +334,13 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  // Bersihkan peringatan disk_low lama jika kondisi disk saat ini sudah aman
+  if (!openRes.corrupted && db.getMeta('disk_warn_latched') !== '1') {
+    const initialMetrics = await resources.sample().catch(() => null)
+    if (initialMetrics && !initialMetrics.diskWarningActive) {
+      db.resolveActivitiesByType('disk_low')
+    }
+  }
   resources.start()
   powerMonitor.on('resume', () => {
     void resources?.sample()

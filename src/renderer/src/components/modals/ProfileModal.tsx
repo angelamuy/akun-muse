@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Check } from 'lucide-react'
-import { AVATAR_COLORS, MAX_ALIAS_LEN, PROFILE_ICONS, type ProfileIconName } from '../../../../shared/constants'
+import { AVATAR_COLORS, MAX_ALIAS_LEN, PROFILE_ICONS, deriveAvatarColor, type ProfileIconName } from '../../../../shared/constants'
 import { errorMessage, useAppStore } from '../../store/useAppStore'
 import { ProfileAvatar } from '../ProfileIcon'
 import { Modal, inputClass, labelClass, primaryBtnClass, secondaryBtnClass } from './Modal'
@@ -19,7 +19,10 @@ export function ProfileModal({
   const existing = mode === 'edit' ? snap.profiles.find((p) => p.id === profileId) : undefined
 
   const [alias, setAlias] = useState(existing?.alias ?? '')
-  const [avatarColor, setAvatarColor] = useState<string>(existing?.avatarColor ?? AVATAR_COLORS[0])
+  const [avatarColor, setAvatarColor] = useState<string>(
+    existing?.avatarColor ?? AVATAR_COLORS[snap.profiles.length % AVATAR_COLORS.length]
+  )
+  const [colorTouched, setColorTouched] = useState(mode === 'edit')
   const [icon, setIcon] = useState<ProfileIconName>(existing?.icon ?? 'initials')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -75,7 +78,13 @@ export function ProfileModal({
           <input
             autoFocus
             value={alias}
-            onChange={(e) => setAlias(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value
+              setAlias(val)
+              if (mode === 'create' && !colorTouched && val.trim()) {
+                setAvatarColor(deriveAvatarColor(val))
+              }
+            }}
             maxLength={MAX_ALIAS_LEN}
             placeholder="mis. Studio A, Klien Utama"
             className={inputClass}
@@ -92,7 +101,10 @@ export function ProfileModal({
                 key={c}
                 type="button"
                 aria-label={`Pilih warna ${c}`}
-                onClick={() => setAvatarColor(c)}
+                onClick={() => {
+                  setAvatarColor(c)
+                  setColorTouched(true)
+                }}
                 className="flex h-7 w-7 items-center justify-center rounded-full"
                 style={{
                   background: c,

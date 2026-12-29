@@ -265,7 +265,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     const prev = ctx.db.getProfile(id)
     if (!prev) throw new Error('Profil tidak ditemukan')
     const updated = ctx.db.setProfileAuthState(id, state)
-    if (state === 'login_required') {
+    if (state === 'authenticated') {
+      ctx.db.resolveActivitiesByType('login_required', id)
+      if (ctx.db.listProfiles().every((p) => p.authState !== 'login_required')) {
+        ctx.db.resolveActivitiesByType('login_required')
+      }
+    } else if (state === 'login_required') {
       ctx.notifications.notify({
         profileId: id,
         eventType: 'login_required',
@@ -663,6 +668,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       emitUiCommand(ctx, {
         type: 'open-reload-confirm',
         profileId: ctx.views.getActiveId()!,
+        action,
         reasons: res.reasons ?? []
       })
     }

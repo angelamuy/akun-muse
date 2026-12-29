@@ -1258,6 +1258,20 @@ export class AppDatabase {
     this.conn().prepare('UPDATE activities SET is_open = 0 WHERE id = ?').run(id)
   }
 
+  resolveActivitiesByType(eventType: ActivityEvent['eventType'], profileId?: string | null): void {
+    if (profileId === undefined) {
+      this.conn().prepare('UPDATE activities SET is_open = 0 WHERE event_type = ? AND is_open = 1').run(eventType)
+    } else if (profileId === null) {
+      this.conn()
+        .prepare('UPDATE activities SET is_open = 0 WHERE event_type = ? AND profile_id IS NULL AND is_open = 1')
+        .run(eventType)
+    } else {
+      this.conn()
+        .prepare('UPDATE activities SET is_open = 0 WHERE event_type = ? AND profile_id = ? AND is_open = 1')
+        .run(eventType, profileId)
+    }
+  }
+
   clearClosedActivities(): void {
     this.conn().prepare('DELETE FROM activities WHERE is_open = 0').run()
   }

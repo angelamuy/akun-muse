@@ -176,16 +176,23 @@ export function AmbiguousJobModal({ jobId, onClose }: { jobId: string; onClose: 
   )
 }
 
-/** Konfirmasi sebelum memuat ulang halaman yang sedang dilindungi (PRD 5.3). */
+/** Konfirmasi sebelum memuat ulang atau berpindah ke beranda pada halaman yang dilindungi (PRD 5.3). */
 export function ReloadRiskModal({
+  action = 'reload',
   reasons,
   onClose
 }: {
+  action?: 'back' | 'forward' | 'reload' | 'hard-reload' | 'home'
   reasons: string[]
   onClose: () => void
 }): React.JSX.Element {
+  const isHome = action === 'home'
+  const isHard = action === 'hard-reload'
+  const title = isHome ? 'Kembali ke Beranda Berisiko?' : isHard ? 'Muat Ulang Keras Berisiko?' : 'Muat Ulang Halaman Berisiko?'
+  const confirmLabel = isHome ? 'Tetap ke Beranda' : isHard ? 'Tetap Muat Ulang Keras' : 'Tetap Muat Ulang'
+
   return (
-    <Modal title="Muat Ulang Halaman Berisiko?" onClose={onClose} width={420}>
+    <Modal title={title} onClose={onClose} width={420}>
       <div className="space-y-4 text-[12.5px]">
         <p style={{ color: 'var(--text-muted)' }}>
           Halaman ini sedang dilindungi karena:
@@ -203,12 +210,12 @@ export function ReloadRiskModal({
             type="button"
             onClick={() => {
               onClose()
-              void window.akunMuse.view.navigate('reload', true)
+              void window.akunMuse.view.navigate(action, true)
             }}
             className={secondaryBtnClass}
             style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
           >
-            Tetap Muat Ulang
+            {confirmLabel}
           </button>
         </div>
       </div>

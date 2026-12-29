@@ -2,7 +2,8 @@ import { mkdtempSync, mkdirSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
-import { buildCleanUserAgent, SessionManager } from '../src/main/session-manager'
+import { buildCleanUserAgent, hasAuthenticatedSessionCookie, SessionManager } from '../src/main/session-manager'
+import { isMuseLoginUrl } from '../src/main/view-manager'
 
 const tempDirs: string[] = []
 
@@ -47,5 +48,43 @@ describe('SessionManager.purgeStalePartitions', () => {
     expect(existsSync(join(partitionsDir, `profile_${stale}`))).toBe(false)
     expect(existsSync(join(partitionsDir, trash))).toBe(false)
     expect(existsSync(join(partitionsDir, 'lainnya'))).toBe(true)
+  })
+})
+
+describe('hasAuthenticatedSessionCookie', () => {
+  test('mengabaikan cookie CDN/analitik/CSRF serta domain lain dan mengenali cookie sesi Muse', () => {
+    expect(
+      hasAuthenticatedSessionCookie([
+        { name: '__cf_bm', domain: '.muse.ai', httpOnly: true },
+        { name: 'cf_clearance', domain: '.muse.ai', httpOnly: true },
+        { name: '_ga', domain: '.muse.ai', httpOnly: false },
+        { name: '_ga_XYZ123', domain: '.muse.ai', httpOnly: false },
+        { name: 'csrftoken', domain: 'muse.ai', httpOnly: false },
+        { name: 'g_state', domain: 'muse.ai', httpOnly: false },
+        { name: 'session_id', domain: 'accounts.google.com', httpOnly: true }
+      ])
+    ).toBe(false)
+
+    expect(
+      hasAuthenticatedSessionCookie([{ name: 'muse_sess', domain: '.muse.ai', httpOnly: true }])
+    ).toBe(true)
+
+    expect(
+      hasAuthenticatedSessionCookie([{ name: 'next-auth.session-token', domain: 'muse.ai', httpOnly: false }])
+    ).toBe(true)
+  })
+})
+
+describe('isMuseLoginUrl', () => {
+  test('membedakan halaman login muse.ai dari halaman aktif, chrome-error, dan domain lain', () => {
+    expect(isMuseLoginUrl('https://muse.ai/login')).toBe(true)
+    expect(isMuseLoginUrl('https://www.muse.ai/signin?next=/')).toBe(true)
+    expect(isMuseLoginUrl('https://app.muse.ai/sign-in')).toBe(true)
+    expect(isMuseLoginUrl('https://muse.ai/auth/login')).toBe(true)
+
+    expect(isMuseLoginUrl('https://muse.ai/')).toBe(false)
+    expect(isMuseLoginUrl('https://muse.ai/videos')).toBe(false)
+    expect(isMuseLoginUrl('chrome-error://chromewebdata/')).toBe(false)
+    expect(isMuseLoginUrl('https://accounts.google.com/login')).toBe(false)
   })
 })

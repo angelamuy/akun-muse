@@ -172,7 +172,7 @@ export default function App(): React.JSX.Element {
       {modal?.type === 'backup-restore' && <BackupRestoreModal onClose={() => setModal(null)} />}
       {modal?.type === 'exit-confirm' && <ExitConfirmModal risks={modal.risks} onClose={() => setModal(null)} />}
       {modal?.type === 'reload-confirm' && (
-        <ReloadRiskModal reasons={modal.reasons} onClose={() => setModal(null)} />
+        <ReloadRiskModal action={modal.action} reasons={modal.reasons} onClose={() => setModal(null)} />
       )}
     </div>
   )

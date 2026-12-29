@@ -485,7 +485,7 @@ export type UiCommand =
   | { type: 'open-delete-profile'; profileId: string }
   | { type: 'open-record-observation'; profileId: string; quotaType: QuotaType }
   | { type: 'open-exit-confirm'; risks: ExitRiskItem[] }
-  | { type: 'open-reload-confirm'; profileId: string; reasons: string[] }
+  | { type: 'open-reload-confirm'; profileId: string; action: NavigateAction; reasons: string[] }
   | { type: 'toast'; message: string; tone: 'info' | 'success' | 'error' }
   | { type: 'shortcut-search' }
   | { type: 'shortcut-cycle-profile'; direction: 1 | -1 }

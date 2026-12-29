@@ -20,6 +20,44 @@ import type { SessionManager } from './session-manager'
 
 export { isAuthOrMuseUrl }
 
+/**
+ * Deteksi murni apakah URL adalah halaman login resmi `muse.ai`.
+ * Mengembalikan `false` untuk error jaringan / `chrome-error://` / domain lain (AK-04).
+ */
+export function isMuseLoginUrl(rawUrl: string): boolean {
+  if (!rawUrl || rawUrl.startsWith('chrome-error://')) return false
+  try {
+    const u = new URL(rawUrl)
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
+    const host = u.hostname.toLowerCase()
+    if (host !== 'muse.ai' && !host.endsWith('.muse.ai')) return false
+    return /^\/(login|signin|sign-in|auth\/login)(\/|$)/i.test(u.pathname)
+  } catch {
+    return false
+  }
+}
+
+function isMuseHostUrl(rawUrl: string): boolean {
+  if (!rawUrl || rawUrl.startsWith('chrome-error://')) return false
+  try {
+    const u = new URL(rawUrl)
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
+    const host = u.hostname.toLowerCase()
+    return host === 'muse.ai' || host.endsWith('.muse.ai')
+  } catch {
+    return false
+  }
+}
+
+function isAuthFlowPath(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl)
+    return /^\/(login|signin|sign-in|signup|sign-up|auth)(\/|$)/i.test(u.pathname)
+  } catch {
+    return false
+  }
+}
+
 export interface ViewManagerDeps {
   getWindow: () => BrowserWindow | null
   sessions: SessionManager
@@ -30,6 +68,7 @@ export interface ViewManagerDeps {
   getResourceSnapshot: () => { pressure: 'normal' | 'pressured' | 'critical'; systemFreeRamGiB: number; estimatedPageCostMB: number | null }
   onRuntimeUpdate: (profileId: string, status: ProfileRuntimeStatus) => void
   onProfilePersist: (profileId: string, patch: { lastUrl?: string; zoomFactor?: number; lastUsedAtUtc?: number }) => void
+  onAuthStateDetected?: (profileId: string, state: 'authenticated' | 'login_required') => void
   onShortcut?: (cmd: UiCommand) => void
 }
 
@@ -51,7 +90,9 @@ interface LiveView {
   zoomFactor: number
   canGoBack: boolean
   canGoForward: boolean
+  sawLoginFlow: boolean
   urlSaveTimer: NodeJS.Timeout | null
+  authCheckTimer: NodeJS.Timeout | null
 }
 
 function emptyProtection(): ProfileProtectionState {
@@ -89,9 +130,13 @@ export class ViewManager {
     this.deps = deps
     this.popups = new PopupManager({
       getWindow: deps.getWindow,
-      onPopupCountChange: (profileId) => {
+      onPopupCountChange: (profileId, count) => {
         const lv = this.views.get(profileId)
         if (lv) {
+          if (count === 0) {
+            lv.sawLoginFlow = true
+            this.scheduleAuthCheck(lv, 600)
+          }
           this.emit(lv)
           if (profileId !== this.activeId) this.hibernateIfSafe(profileId)
         }
@@ -297,6 +342,10 @@ export class ViewManager {
       clearTimeout(lv.urlSaveTimer)
       lv.urlSaveTimer = null
     }
+    if (lv.authCheckTimer) {
+      clearTimeout(lv.authCheckTimer)
+      lv.authCheckTimer = null
+    }
     if (lv.currentUrl && /^https?:\/\//.test(lv.currentUrl)) {
       this.deps.onProfilePersist(profileId, { lastUrl: lv.currentUrl })
     }
@@ -445,6 +494,7 @@ export class ViewManager {
     if (!lv) return
     const win = this.deps.getWindow()
     if (lv.urlSaveTimer) clearTimeout(lv.urlSaveTimer)
+    if (lv.authCheckTimer) clearTimeout(lv.authCheckTimer)
     this.views.delete(profileId)
     if (win && !win.isDestroyed()) this.detachFromWindow(win, lv.view)
     if (!lv.view.webContents.isDestroyed()) lv.view.webContents.close()
@@ -502,7 +552,9 @@ export class ViewManager {
       zoomFactor: initialZoom,
       canGoBack: false,
       canGoForward: false,
-      urlSaveTimer: null
+      sawLoginFlow: false,
+      urlSaveTimer: null,
+      authCheckTimer: null
     }
 
     this.wireWebContents(lv, view.webContents, ses)
@@ -552,6 +604,7 @@ export class ViewManager {
     wc.on('did-stop-loading', () => {
       lv.loading = false
       this.refreshNavState(lv)
+      this.scheduleAuthCheck(lv, 250)
       this.emit(lv)
     })
 
@@ -559,6 +612,7 @@ export class ViewManager {
       if (!url.startsWith('chrome-error://')) {
         lv.currentUrl = url
         this.scheduleUrlSave(lv)
+        this.scheduleAuthCheck(lv, 250)
       }
       if (lv.crashed) {
         lv.crashed = false
@@ -581,7 +635,36 @@ export class ViewManager {
 
     wc.on('destroyed', () => {
       if (lv.urlSaveTimer) clearTimeout(lv.urlSaveTimer)
+      if (lv.authCheckTimer) clearTimeout(lv.authCheckTimer)
     })
+  }
+
+  private scheduleAuthCheck(lv: LiveView, delayMs: number): void {
+    if (!this.deps.onAuthStateDetected) return
+    if (lv.authCheckTimer) clearTimeout(lv.authCheckTimer)
+    lv.authCheckTimer = setTimeout(() => {
+      lv.authCheckTimer = null
+      void this.evaluateAuthState(lv)
+    }, delayMs)
+  }
+
+  private async evaluateAuthState(lv: LiveView): Promise<void> {
+    if (!this.deps.onAuthStateDetected || !this.views.has(lv.profileId)) return
+    const url = lv.currentUrl
+    if (!isMuseHostUrl(url)) return
+
+    if (isMuseLoginUrl(url)) {
+      lv.sawLoginFlow = true
+      this.deps.onAuthStateDetected(lv.profileId, 'login_required')
+      return
+    }
+
+    const hasCookie = await this.deps.sessions.detectAuthenticatedFromCookies(lv.profileId)
+    if (!this.views.has(lv.profileId)) return
+    if (hasCookie || (lv.sawLoginFlow && !isAuthFlowPath(url))) {
+      lv.sawLoginFlow = false
+      this.deps.onAuthStateDetected(lv.profileId, 'authenticated')
+    }
   }
 
   private refreshNavState(lv: LiveView): void {

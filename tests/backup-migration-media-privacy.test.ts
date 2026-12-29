@@ -253,4 +253,46 @@ describe('T29 — BK-02 rotasi 7 cadangan valid & BK-03 restorasi selektif', () 
     expect(res.ok).toBe(true)
     expect(db.listProfiles()[0].alias).toBe('Original')
   })
+
+  test('maybeRunScheduledAutoBackup melewati backup kosong 0 profil dan resolveActivitiesByType menutup alert', async () => {
+    const { dir, db } = setupWorkspace()
+    const backups = new BackupManager(db, join(dir, 'backups'), () => 1_800_000_000_000)
+
+    const skipped = await backups.maybeRunScheduledAutoBackup()
+    expect(skipped).toBeNull()
+    expect(db.getMeta('last_auto_backup_at')).toBeNull()
+
+    const p1 = db.createProfileTransactional({ alias: 'Satu', avatarColor: '#0064E0', icon: 'initials' })
+    const created = await backups.maybeRunScheduledAutoBackup()
+    expect(created).not.toBeNull()
+    expect(db.getMeta('last_auto_backup_at')).toBe('1800000000000')
+
+    db.addActivity({
+      profileId: null,
+      eventType: 'disk_low',
+      dedupKey: 'disk:1',
+      title: 'Disk rendah',
+      detail: 'Test',
+      actionLabel: null,
+      actionTarget: null,
+      isOpen: true
+    })
+    db.addActivity({
+      profileId: p1.id,
+      eventType: 'login_required',
+      dedupKey: 'login:p1',
+      title: 'Login ulang',
+      detail: 'Test',
+      actionLabel: null,
+      actionTarget: null,
+      isOpen: true
+    })
+
+    db.resolveActivitiesByType('disk_low')
+    expect(db.listActivities().find((a) => a.eventType === 'disk_low')?.isOpen).toBe(false)
+    expect(db.listActivities().find((a) => a.eventType === 'login_required')?.isOpen).toBe(true)
+
+    db.resolveActivitiesByType('login_required', p1.id)
+    expect(db.listActivities().find((a) => a.eventType === 'login_required')?.isOpen).toBe(false)
+  })
 })

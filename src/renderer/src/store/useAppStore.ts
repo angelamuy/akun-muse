@@ -7,6 +7,7 @@ import type {
   AppSettings,
   DashboardFilter,
   ExitRiskItem,
+  NavigateAction,
   ProfileRuntimeStatus,
   QuotaType,
   ResourceMetrics,
@@ -24,7 +25,7 @@ export type ModalState =
   | { type: 'continue-context'; sourceProfileId: string }
   | { type: 'backup-restore'; backupId?: string }
   | { type: 'exit-confirm'; risks: ExitRiskItem[] }
-  | { type: 'reload-confirm'; profileId: string; reasons: string[] }
+  | { type: 'reload-confirm'; profileId: string; action: NavigateAction; reasons: string[] }
   | null
 
 export interface ToastState {
@@ -154,7 +155,7 @@ function handleUiCommand(cmd: UiCommand, get: () => AppState): void {
       s.setModal({ type: 'exit-confirm', risks: cmd.risks })
       break
     case 'open-reload-confirm':
-      s.setModal({ type: 'reload-confirm', profileId: cmd.profileId, reasons: cmd.reasons })
+      s.setModal({ type: 'reload-confirm', profileId: cmd.profileId, action: cmd.action, reasons: cmd.reasons })
       break
     case 'toast':
       s.showToast(cmd.message, cmd.tone)

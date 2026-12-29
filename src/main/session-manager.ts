@@ -22,6 +22,66 @@ const ALLOWED_PERMISSIONS = new Set([
  * `persist:profile_<uuid>` dengan Reduced Chrome UA, pembatasan izin (AR-02, PV-02),
  * dan hook unduhan aman.
  */
+const NON_AUTH_COOKIE_NAMES = new Set([
+  '__cf_bm',
+  'cf_clearance',
+  '_cfuvid',
+  '__cflb',
+  '_ga',
+  '_gid',
+  '_gat',
+  '_fbp',
+  '_fbc',
+  '_gcl_au',
+  '_uetvid',
+  '_uetsid',
+  'g_state',
+  'csrftoken',
+  'csrf_token',
+  'xsrf-token',
+  'cookieconsent',
+  'consent',
+  'ajs_anonymous_id'
+])
+
+const NON_AUTH_COOKIE_PREFIXES = [
+  '_ga_',
+  'ph_',
+  'mp_',
+  'intercom-',
+  '_hj',
+  'optimizely',
+  'amplitude',
+  'segment'
+]
+
+const AUTH_COOKIE_NAME_RE =
+  /^(session|sessionid|sid|auth|token|access_token|refresh_token|id_token|jwt|user|uid|logged_in|remember|__secure-|__host-|sb-|next-auth|muse[_-]?auth|muse[_-]?session)/i
+
+/**
+ * Deteksi murni berbasis metadata cookie (tanpa membaca nilai cookie).
+ * Mengembalikan `true` hanya bila ada cookie sesi/auth untuk domain `muse.ai`.
+ */
+export function hasAuthenticatedSessionCookie(
+  cookies: ReadonlyArray<{ name: string; domain?: string; httpOnly?: boolean }>
+): boolean {
+  for (const c of cookies) {
+    if (c.domain) {
+      const dom = c.domain.toLowerCase().replace(/^\.+/, '')
+      if (dom !== 'muse.ai' && !dom.endsWith('.muse.ai')) continue
+    }
+    const name = c.name.trim()
+    if (!name) continue
+    const lower = name.toLowerCase()
+    if (NON_AUTH_COOKIE_NAMES.has(lower)) continue
+    if (NON_AUTH_COOKIE_PREFIXES.some((p) => lower.startsWith(p))) continue
+    if (c.httpOnly === true || AUTH_COOKIE_NAME_RE.test(name)) {
+      return true
+    }
+  }
+  return false
+}
+
 export class SessionManager {
   readonly partitionsDir: string
   private readonly wiredSessions = new Set<string>()
@@ -101,6 +161,21 @@ export class SessionManager {
     const ses = session.fromPartition(this.partitionName(profileId))
     await ses.clearCache()
     await ses.clearCodeCaches({}).catch(() => undefined)
+  }
+
+  /**
+   * Mengecek keberadaan cookie sesi pada domain `muse.ai` hanya melalui metadata
+   * (`name`, `domain`, `httpOnly`) tanpa membaca, mencatat, atau menyimpan nilai cookie.
+   */
+  async detectAuthenticatedFromCookies(profileId: string): Promise<boolean> {
+    try {
+      const ses = session.fromPartition(this.partitionName(profileId))
+      const raw = await ses.cookies.get({ domain: 'muse.ai' })
+      const meta = raw.map((c) => ({ name: c.name, domain: c.domain, httpOnly: c.httpOnly }))
+      return hasAuthenticatedSessionCookie(meta)
+    } catch {
+      return false
+    }
   }
 
   /** AK-04 & AK-05: Logout menghapus data sesi login namun mempertahankan profil, alias, media, dan histori. */

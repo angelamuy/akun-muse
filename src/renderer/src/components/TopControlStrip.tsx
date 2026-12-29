@@ -1,7 +1,9 @@
 import {
   ArrowLeft,
   ArrowRight,
+  CheckCircle2,
   Clapperboard,
+  Gauge,
   Home,
   LayoutDashboard,
   Lock,
@@ -49,6 +51,12 @@ export function TopControlStrip(): React.JSX.Element {
     const next = !(rt?.keepAwake ?? false)
     await window.akunMuse.view.setKeepAwake(profile.id, next)
     showToast(next ? 'Keep Awake diaktifkan untuk halaman ini' : 'Keep Awake dimatikan', 'info')
+  }
+
+  const markAuthenticated = async (): Promise<void> => {
+    if (!profile) return
+    await window.akunMuse.profiles.setAuthState(profile.id, 'authenticated')
+    showToast(`Status “${profile.alias}” ditandai sudah login`, 'success')
   }
 
   const btn =
@@ -112,6 +120,34 @@ export function TopControlStrip(): React.JSX.Element {
           </span>
         )}
       </div>
+
+      {/* Tandai Login cepat saat status belum terautentikasi */}
+      {profile && profile.authState !== 'authenticated' && (
+        <button
+          type="button"
+          onClick={() => void markAuthenticated()}
+          className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold hover:bg-[var(--online-soft)]"
+          style={{ borderColor: 'var(--online)', background: 'var(--online-soft)', color: 'var(--online)' }}
+          title="Tandai akun ini sudah berhasil login di Muse"
+        >
+          <CheckCircle2 size={13} />
+          <span className="hidden lg:inline">Tandai Login</span>
+        </button>
+      )}
+
+      {/* Catat Kuota cepat */}
+      {profile && (
+        <button
+          type="button"
+          onClick={() => setModal({ type: 'record-observation', profileId: profile.id, quotaType: 'general' })}
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-semibold hover:bg-[var(--card-hover)]"
+          style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
+          title="Catat pengamatan kuota umum atau video"
+        >
+          <Gauge size={13} />
+          <span className="hidden xl:inline">Catat Kuota</span>
+        </button>
+      )}
 
       {/* Catat Giliran Video (VD-02) */}
       {profile && (

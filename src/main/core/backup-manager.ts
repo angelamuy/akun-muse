@@ -123,6 +123,7 @@ export class BackupManager {
   }
 
   async maybeRunScheduledAutoBackup(): Promise<BackupRecord | null> {
+    if (this.db.listProfiles().length === 0) return null
     const lastStr = this.db.getMeta('last_auto_backup_at')
     const lastAt = lastStr ? Number(lastStr) : 0
     if (this.now() - lastAt < AUTO_BACKUP_INTERVAL_MS) return null
