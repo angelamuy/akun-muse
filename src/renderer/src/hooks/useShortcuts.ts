@@ -1,36 +1,42 @@
 import { useEffect } from 'react'
 import { useAppStore } from '../store/useAppStore'
 
-/**
- * UX-02: Pintasan keyboard aplikasi.
- * Nilai awal: Ctrl+N (tambah profil), Ctrl+K (pencarian), Ctrl+PageUp/PageDown (berpindah profil).
- * Tidak mengambil alih pintasan penulisan saat fokus di kolom input/textarea.
- */
 export function useShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
-      const ctrl = e.ctrlKey || e.metaKey
-      if (!ctrl || e.altKey || e.shiftKey) return
-      const s = useAppStore.getState()
-      if (s.modal !== null) return
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+      const st = useAppStore.getState()
+      const target = e.target as HTMLElement | null
+      const inEditable =
+        target !== null &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
 
       const key = e.key.toLowerCase()
-      if (key === 'n') {
+      if (!e.shiftKey && key === 'n') {
         e.preventDefault()
-        if (s.snap.profiles.length < 20) {
-          s.setModal({ type: 'profile', mode: 'create' })
-        } else {
-          s.showToast('Batas maksimal 20 profil tercapai.', 'error')
-        }
-      } else if (key === 'k') {
+        st.setModal({ type: 'profile', mode: 'create' })
+        return
+      }
+      if (st.modal !== null || inEditable) return
+
+      if (!e.shiftKey && key === '1') {
         e.preventDefault()
-        s.triggerSearchFocus()
-      } else if (key === 'pageup') {
+        void st.navigate('studio')
+      } else if (!e.shiftKey && key === '2') {
         e.preventDefault()
-        s.cycleProfile(-1)
-      } else if (key === 'pagedown') {
+        void st.navigate('muse')
+      } else if (!e.shiftKey && key === '3') {
         e.preventDefault()
-        s.cycleProfile(1)
+        void st.navigate('vault')
+      } else if (!e.shiftKey && key === '4') {
+        e.preventDefault()
+        void st.navigate('accounts')
+      } else if (!e.shiftKey && key === 'pageup') {
+        e.preventDefault()
+        st.cycleProfile(-1)
+      } else if (!e.shiftKey && key === 'pagedown') {
+        e.preventDefault()
+        st.cycleProfile(1)
       }
     }
     window.addEventListener('keydown', onKeyDown)

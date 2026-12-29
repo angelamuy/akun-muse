@@ -1,101 +1,205 @@
 import { useState } from 'react'
+import { AlertTriangle } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
-import { Modal, inputClass, labelClass, primaryBtnClass, secondaryBtnClass } from './Modal'
+import { Modal, primaryBtnClass, secondaryBtnClass } from './Modal'
 
-/** BK-02 & BK-03: Ekspor terenkripsi AES-256-GCM & pemulihan selektif. */
+export function ReloadRiskModal({
+  action = 'reload',
+  reasons,
+  onClose
+}: {
+  action?: 'back' | 'forward' | 'reload' | 'hard-reload' | 'home'
+  reasons: string[]
+  onClose: () => void
+}): React.JSX.Element {
+  const isHome = action === 'home'
+  const isHard = action === 'hard-reload'
+  const title = isHome ? 'Kembali ke Beranda Berisiko?' : isHard ? 'Muat Ulang Keras Berisiko?' : 'Muat Ulang Halaman Berisiko?'
+  const confirmLabel = isHome ? 'Tetap ke Beranda' : isHard ? 'Tetap Muat Ulang Keras' : 'Tetap Muat Ulang'
+
+  return (
+    <Modal title={title} onClose={onClose} width={420}>
+      <div className="space-y-4 text-[12.5px]">
+        <p style={{ color: 'var(--text-muted)' }}>Halaman Muse ini sedang dilindungi karena:</p>
+        <ul className="list-disc pl-5 font-medium">
+          {reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className={primaryBtnClass}>
+            Kembali ke Halaman
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose()
+              void window.akunMuse.view.navigate(action, true)
+            }}
+            className={secondaryBtnClass}
+            style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 export function BackupRestoreModal({ onClose }: { onClose: () => void }): React.JSX.Element {
-  const snap = useAppStore((s) => s.snap)
-  const showToast = useAppStore((s) => s.showToast)
-
-  const [selectedId, setSelectedId] = useState(snap.backups[0]?.id ?? '')
+  const backups = useAppStore((s) => s.snap.backups)
+  const [tab, setTab] = useState<'restore' | 'export'>('restore')
   const [passphrase, setPassphrase] = useState('')
-  const [exportPass, setExportPass] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+  const [backupId, setBackupId] = useState(backups[0]?.id ?? '')
   const [restoreProfiles, setRestoreProfiles] = useState(true)
-  const [restoreStats, setRestoreStats] = useState(true)
-  const [restoreDrafts, setRestoreDrafts] = useState(true)
-  const [restoreSettings, setRestoreSettings] = useState(true)
-  const [msg, setMsg] = useState<string | null>(null)
+  const [restoreStudio, setRestoreStudio] = useState(true)
+  const [restoreSettings, setRestoreSettings] = useState(false)
 
-  const doRestore = async (): Promise<void> => {
+  const selectedId = backupId || backups[0]?.id || ''
+
+  const handleRestore = async (): Promise<void> => {
     if (!selectedId) return
-    const res = await window.akunMuse.backup.restore(selectedId, {
-      passphrase: passphrase || undefined,
-      profiles: restoreProfiles,
-      stats: restoreStats,
-      drafts: restoreDrafts,
-      settings: restoreSettings
-    })
-    setMsg(res.message)
-    showToast(res.message, res.ok ? 'success' : 'error')
+    setBusy(true)
+    setMessage(null)
+    try {
+      const res = await window.akunMuse.backup.restore(selectedId, {
+        passphrase: passphrase || undefined,
+        profiles: restoreProfiles,
+        studio: restoreStudio,
+        settings: restoreSettings
+      })
+      setMessage(res.message)
+    } finally {
+      setBusy(false)
+    }
   }
 
-  const doEncryptedExport = async (): Promise<void> => {
-    if (exportPass.length < 6) {
-      setMsg('Kata sandi ekspor minimal 6 karakter.')
-      return
+  const handleExport = async (): Promise<void> => {
+    setBusy(true)
+    setMessage(null)
+    try {
+      const res = await window.akunMuse.backup.exportEncryptedDialog({
+        includeMediaIds: [],
+        passphrase
+      })
+      setMessage(res.message)
+    } finally {
+      setBusy(false)
     }
-    const res = await window.akunMuse.backup.exportEncryptedDialog({
-      includeMediaIds: [],
-      passphrase: exportPass
-    })
-    setMsg(res.message)
-    if (res.ok) showToast(res.message, 'success')
   }
 
   return (
-    <Modal title="Cadangan & Pemulihan Selektif" subtitle="Cadangan tidak memuat sesi login atau kredensial." onClose={onClose} width={520}>
+    <Modal
+      title="Cadangan & Pemulihan"
+      subtitle="Sesi login & cookie tidak pernah disimpan dalam file cadangan."
+      onClose={onClose}
+      width={520}
+    >
       <div className="space-y-4 text-[12.5px]">
-        <div>
-          <h3 className="mb-2 font-bold">Pulihkan dari Cadangan Tersimpan ({snap.backups.length})</h3>
-          {snap.backups.length === 0 ? (
-            <p style={{ color: 'var(--text-muted)' }}>Belum ada cadangan.</p>
-          ) : (
-            <div className="space-y-2">
-              <select value={selectedId} onChange={(e) => setSelectedId(e.target.value)} className={inputClass}>
-                {snap.backups.map((b) => (
+        <div className="flex gap-1 rounded-full p-1" style={{ background: 'var(--surface-subtle)' }}>
+          <button
+            type="button"
+            onClick={() => setTab('restore')}
+            className="flex-1 rounded-full py-1.5 font-semibold"
+            style={
+              tab === 'restore'
+                ? { background: 'var(--surface)', color: 'var(--accent)', boxShadow: 'var(--shadow-sm)' }
+                : { color: 'var(--text-muted)' }
+            }
+          >
+            Pulihkan Selektif
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('export')}
+            className="flex-1 rounded-full py-1.5 font-semibold"
+            style={
+              tab === 'export'
+                ? { background: 'var(--surface)', color: 'var(--accent)', boxShadow: 'var(--shadow-sm)' }
+                : { color: 'var(--text-muted)' }
+            }
+          >
+            Ekspor Terenkripsi
+          </button>
+        </div>
+
+        {tab === 'restore' ? (
+          <div className="space-y-3">
+            {backups.length === 0 ? (
+              <p style={{ color: 'var(--text-muted)' }}>Belum ada cadangan tersimpan.</p>
+            ) : (
+              <select
+                value={selectedId}
+                onChange={(e) => setBackupId(e.target.value)}
+                className="input-field h-9 w-full rounded-xl border px-3"
+              >
+                {backups.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {new Date(b.createdAtUtc).toLocaleString('id-ID')} · {b.kind} {b.encrypted ? '(terenkripsi)' : ''}
+                    {b.kind.toUpperCase()} · {new Date(b.createdAtUtc).toLocaleString('id-ID')} {b.encrypted ? '(Terenkripsi)' : ''}
                   </option>
                 ))}
               </select>
-              <div className="flex flex-wrap gap-3 text-[12px]">
-                <label className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={restoreProfiles} onChange={(e) => setRestoreProfiles(e.target.checked)} /> Profil
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={restoreStats} onChange={(e) => setRestoreStats(e.target.checked)} /> Statistik
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={restoreDrafts} onChange={(e) => setRestoreDrafts(e.target.checked)} /> Draf
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <input type="checkbox" checked={restoreSettings} onChange={(e) => setRestoreSettings(e.target.checked)} /> Pengaturan
-                </label>
-              </div>
-              <input type="password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} placeholder="Kata sandi (jika terenkripsi)" className={inputClass} />
-              <button type="button" onClick={() => void doRestore()} className={primaryBtnClass}>
-                Pulihkan Selektif
+            )}
+            <div className="flex flex-wrap gap-3">
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={restoreProfiles} onChange={(e) => setRestoreProfiles(e.target.checked)} />
+                Daftar Akun
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={restoreStudio} onChange={(e) => setRestoreStudio(e.target.checked)} />
+                Proyek &amp; Shot Studio
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={restoreSettings} onChange={(e) => setRestoreSettings(e.target.checked)} />
+                Pengaturan
+              </label>
+            </div>
+            <input
+              type="password"
+              value={passphrase}
+              onChange={(e) => setPassphrase(e.target.value)}
+              placeholder="Kata sandi (bila cadangan terenkripsi)"
+              className="input-field h-9 w-full rounded-xl border px-3"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={onClose} className={secondaryBtnClass} style={{ borderColor: 'var(--border)' }}>
+                Tutup
+              </button>
+              <button type="button" disabled={busy || !selectedId} onClick={() => void handleRestore()} className={primaryBtnClass}>
+                {busy ? 'Memulihkan…' : 'Pulihkan Sekarang'}
               </button>
             </div>
-          )}
-        </div>
-
-        <div className="border-t pt-4" style={{ borderColor: 'var(--border)' }}>
-          <h3 className="mb-1.5 font-bold">Ekspor Cadangan Terenkripsi (AES-256-GCM)</h3>
-          <label className={labelClass} style={{ color: 'var(--text-muted)' }}>
-            Kata sandi enkripsi (minimal 6 karakter)
-          </label>
-          <div className="flex gap-2">
-            <input type="password" value={exportPass} onChange={(e) => setExportPass(e.target.value)} className={inputClass} />
-            <button type="button" onClick={() => void doEncryptedExport()} className={secondaryBtnClass} style={{ borderColor: 'var(--border)' }}>
-              Ekspor…
-            </button>
           </div>
-        </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex items-start gap-2 rounded-xl border p-3" style={{ background: 'var(--warn-soft)', borderColor: 'var(--warn)', color: 'var(--warn)' }}>
+              <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+              <span>Ekspor dilindungi enkripsi AES-256-GCM. Simpan kata sandi Anda dengan aman.</span>
+            </div>
+            <input
+              type="password"
+              value={passphrase}
+              onChange={(e) => setPassphrase(e.target.value)}
+              placeholder="Kata sandi enkripsi (min. 6 karakter)"
+              className="input-field h-9 w-full rounded-xl border px-3"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={onClose} className={secondaryBtnClass} style={{ borderColor: 'var(--border)' }}>
+                Tutup
+              </button>
+              <button type="button" disabled={busy || passphrase.length < 6} onClick={() => void handleExport()} className={primaryBtnClass}>
+                {busy ? 'Menyimpan…' : 'Ekspor File Terenkripsi'}
+              </button>
+            </div>
+          </div>
+        )}
 
-        {msg && (
-          <div className="rounded-xl p-3 text-[12px]" style={{ background: 'var(--sidebar)', color: 'var(--text)' }}>
-            {msg}
+        {message && (
+          <div className="rounded-xl border px-3 py-2 text-[12px]" style={{ background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }}>
+            {message}
           </div>
         )}
       </div>

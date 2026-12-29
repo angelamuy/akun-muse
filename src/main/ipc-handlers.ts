@@ -1,28 +1,24 @@
-import { BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
-import { APP_VERSION, DISK_RECOVER_BYTES, DISK_WARN_BYTES } from '../shared/constants'
-import { buildCapabilityMatrix } from '../shared/capabilities'
-import { buildContextContinuationPreview } from '../shared/context-continuation'
-import { computeStatisticsTable } from '../shared/quota-engine'
+import { clipboard, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import path from 'node:path'
+import { APP_VERSION } from '../shared/constants'
+import { pickBestAccountForShot } from '../shared/cinema-compiler'
 import {
+  appSettingsPatchSchema,
   boundsSchema,
   createProfileSchema,
+  createProjectSchema,
+  createShotSchema,
   idSchema,
   navigateActionSchema,
-  recordObservationSchema,
-  saveDraftSchema,
-  settingsPatchSchema,
-  startJobSchema,
-  statsQuerySchema,
-  updateJobStatusSchema,
-  updateProfilePatchSchema,
+  updateProfileSchema,
+  updateProjectSchema,
+  updateShotSchema,
   zoomSchema
 } from '../shared/schemas'
 import {
   IPC,
   type AppSettings,
   type AuthState,
-  type BackupRecord,
-  type DownloadState,
   type ExitRiskItem,
   type MediaItem,
   type ProfileRuntimeStatus,
@@ -33,10 +29,8 @@ import {
 } from '../shared/types'
 import { showProfileContextMenu } from './context-menu'
 import type { BackupManager } from './core/backup-manager'
-import { evaluateExitRisks } from './core/hibernation-policy'
 import type { SanitizedLogger } from './core/logger'
 import type { MediaManager } from './core/media-manager'
-import type { NotificationManager } from './core/notification-manager'
 import type { ResourceMonitor } from './core/resource-monitor'
 import type { AppDatabase } from './db/database'
 import type { SessionManager } from './session-manager'
@@ -50,7 +44,6 @@ export interface IpcContext {
   resources: ResourceMonitor
   backups: BackupManager
   media: MediaManager
-  notifications: NotificationManager
   logger: SanitizedLogger
   getWindow: () => BrowserWindow | null
   allowCloseOnce: () => void
@@ -62,102 +55,91 @@ function okSender(ctx: IpcContext, event: IpcMainInvokeEvent): boolean {
   return !!win && !win.isDestroyed() && event.sender === win.webContents
 }
 
-function broadcast(ctx: IpcContext, channel: string, payload?: unknown): void {
-  const win = ctx.getWindow()
-  if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
-}
-
 export function emitSnapshotChanged(ctx: IpcContext): void {
-  broadcast(ctx, IPC.eventSnapshotChanged)
+  const win = ctx.getWindow()
+  if (win && !win.isDestroyed()) win.webContents.send(IPC.eventSnapshotChanged)
 }
 
 export function emitRuntime(ctx: IpcContext, profileId: string, status: ProfileRuntimeStatus): void {
-  broadcast(ctx, IPC.eventRuntimeUpdate, { profileId, status })
+  const win = ctx.getWindow()
+  if (win && !win.isDestroyed()) win.webContents.send(IPC.eventRuntimeUpdate, { profileId, status })
 }
 
 export function emitMetrics(ctx: IpcContext, metrics: ResourceMetrics): void {
-  broadcast(ctx, IPC.eventMetricsUpdate, metrics)
+  const win = ctx.getWindow()
+  if (win && !win.isDestroyed()) win.webContents.send(IPC.eventMetricsUpdate, metrics)
 }
 
 export function emitUiCommand(ctx: IpcContext, cmd: UiCommand): void {
-  broadcast(ctx, IPC.eventUiCommand, cmd)
+  const win = ctx.getWindow()
+  if (win && !win.isDestroyed()) win.webContents.send(IPC.eventUiCommand, cmd)
 }
 
 export function computeExitRisks(ctx: IpcContext): ExitRiskItem[] {
-  if (ctx.db.isCorrupted()) return []
-  const byProfile = new Map<string, ExitRiskItem>()
-  for (const r of ctx.views.getAllExitRisks()) byProfile.set(r.profileId, { ...r, reasons: [...r.reasons] })
-
-  for (const p of ctx.db.listProfiles()) {
-    const jobs = ctx.db.listJobs().filter((j) => j.profileId === p.id)
-    const rt = ctx.views.getRuntimeStatus(p.id)
-    const risks = evaluateExitRisks(rt.protection, jobs)
-    if (risks.length > 0) {
-      const existing = byProfile.get(p.id)
-      if (existing) {
-        for (const r of risks) if (!existing.reasons.includes(r)) existing.reasons.push(r)
-      } else {
-        byProfile.set(p.id, { profileId: p.id, alias: p.alias, reasons: risks })
-      }
-    }
-  }
-  return [...byProfile.values()]
+  return ctx.views.getAllExitRisks()
 }
 
-export function buildRecoveryInfo(ctx: IpcContext): RecoveryInfo {
+function buildRecoveryInfo(ctx: IpcContext): RecoveryInfo {
   if (ctx.db.isCorrupted()) {
     return {
       dbCorrupted: true,
       corruptReason: ctx.db.getCorruptReason(),
-      hadUncleanShutdown: false,
-      uncertainJobsCount: 0,
-      interruptedDownloadsCount: 0,
-      loginRequiredCount: 0,
       lastVerifiedBackup: null
     }
   }
-  const jobs = ctx.db.listJobs()
-  const profiles = ctx.db.listProfiles()
   const backups = ctx.db.listBackups().filter((b) => b.verified)
   return {
     dbCorrupted: false,
     corruptReason: null,
-    hadUncleanShutdown: ctx.db.getHadUncleanShutdown(),
-    uncertainJobsCount: jobs.filter((j) => j.status === 'uncertain').length,
-    interruptedDownloadsCount: jobs.filter((j) => j.downloadState === 'interrupted').length,
-    loginRequiredCount: profiles.filter((p) => p.authState === 'login_required').length,
     lastVerifiedBackup: backups[0] ?? null
   }
 }
 
-export function buildSnapshot(ctx: IpcContext): WorkspaceSnapshot {
+function buildSnapshot(ctx: IpcContext): WorkspaceSnapshot {
   const metrics = ctx.resources.getMetrics()
+  const storage = {
+    dataRoot: ctx.dataRoot,
+    dbPath: ctx.db.dbPath,
+    mediaDir: ctx.media.getMediaRoot(),
+    backupsDir: ctx.backups.backupsDir,
+    logsDir: ctx.logger.logsDir,
+    diskFreeBytes: metrics.diskFreeBytes
+  }
+  if (ctx.db.isCorrupted()) {
+    return {
+      appVersion: APP_VERSION,
+      settings: {
+        theme: 'dark',
+        language: 'id',
+        sidebarCompact: false,
+        performanceMode: 'balanced',
+        baseUrl: 'https://muse.ai',
+        customMediaDir: null,
+        assistDockOpen: true
+      },
+      profiles: [],
+      projects: [],
+      shots: [],
+      media: [],
+      backups: [],
+      runtime: {},
+      metrics,
+      recovery: buildRecoveryInfo(ctx),
+      storage
+    }
+  }
   return {
     appVersion: APP_VERSION,
-    isPreviewRelease: true,
     settings: ctx.db.getSettings(),
     profiles: ctx.db.listProfiles(),
-    observations: ctx.db.listObservations(),
-    transitions: ctx.db.listTransitions(),
-    jobs: ctx.db.listJobs(),
-    drafts: ctx.db.listDrafts(),
+    projects: ctx.db.listProjects(),
+    shots: ctx.db.listShots(),
     media: ctx.media.listWithDiskStatus(),
-    activities: ctx.db.listActivities(),
     backups: ctx.db.listBackups(),
     runtime: ctx.views.getAllRuntime(),
     metrics,
-    capabilities: buildCapabilityMatrix(),
     recovery: buildRecoveryInfo(ctx),
-    storage: {
-      dataRoot: ctx.dataRoot,
-      dbPath: ctx.db.dbPath,
-      mediaDir: ctx.media.getMediaRoot(),
-      backupsDir: ctx.backups.backupsDir,
-      logsDir: ctx.logger.logsDir,
-      diskFreeBytes: metrics.diskFreeBytes,
-      diskWarnBytes: DISK_WARN_BYTES,
-      diskRecoverBytes: DISK_RECOVER_BYTES
-    }
+    storage
   }
 }
 
@@ -165,7 +147,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   const handle = <T>(channel: string, fn: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<T> | T): void => {
     ipcMain.removeHandler(channel)
     ipcMain.handle(channel, async (event, ...args) => {
-      if (!okSender(ctx, event)) throw new Error('Pengirim IPC tidak dikenal')
+      if (!okSender(ctx, event)) throw new Error('Pengirim IPC tidak diizinkan')
       return fn(event, ...args)
     })
   }
@@ -174,44 +156,58 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   // Workspace
   // -------------------------------------------------------------------------
 
-  handle<WorkspaceSnapshot>(IPC.workspaceGetSnapshot, () => buildSnapshot(ctx))
+  handle(IPC.workspaceGetSnapshot, () => buildSnapshot(ctx))
 
-  handle<AppSettings>(IPC.workspaceUpdateSettings, (_e, patch) => {
-    const parsed = settingsPatchSchema.parse(patch ?? {})
-    const next = ctx.db.updateSettings(parsed)
-    ctx.applyTheme(next.theme)
+  handle(IPC.workspaceUpdateSettings, (_e, rawPatch) => {
+    const patch = appSettingsPatchSchema.parse(rawPatch)
+    const next = ctx.db.updateSettings(patch)
+    if (patch.theme) ctx.applyTheme(next.theme)
+    if (patch.customMediaDir !== undefined) {
+      ctx.media.setMediaRoot(next.customMediaDir || path.join(ctx.dataRoot, 'media'))
+    }
     emitSnapshotChanged(ctx)
     return next
   })
 
-  handle(IPC.workspaceGetStats, (_e, rawQuery) => {
-    const query = statsQuerySchema.parse(rawQuery)
-    return computeStatisticsTable(ctx.db.listProfiles(), ctx.db.listObservations(), ctx.db.listTransitions(), query)
+  handle(IPC.workspacePickMediaFolder, async () => {
+    const win = ctx.getWindow()
+    const picked = await dialog.showOpenDialog(win!, {
+      title: 'Pilih Folder Galeri & Aset Media',
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (picked.canceled || !picked.filePaths[0]) return null
+    const dir = picked.filePaths[0]
+    ctx.db.updateSettings({ customMediaDir: dir })
+    ctx.media.setMediaRoot(dir)
+    emitSnapshotChanged(ctx)
+    return dir
   })
 
-  handle<void>(IPC.workspaceOpenFolder, async (_e, rawKind, rawTargetPath) => {
-    const kind = String(rawKind)
+  handle<void>(IPC.workspaceOpenFolder, async (_e, kind, targetPath) => {
     if (kind === 'data') await shell.openPath(ctx.dataRoot)
     else if (kind === 'media') await shell.openPath(ctx.media.getMediaRoot())
     else if (kind === 'backups') await shell.openPath(ctx.backups.backupsDir)
     else if (kind === 'logs') await shell.openPath(ctx.logger.logsDir)
-    else if (kind === 'file' && typeof rawTargetPath === 'string') {
-      shell.showItemInFolder(ctx.media.resolveFullPath(rawTargetPath))
+    else if (kind === 'file' && typeof targetPath === 'string') {
+      shell.showItemInFolder(ctx.media.resolveFullPath(targetPath))
     }
   })
 
-  handle(IPC.workspaceCheckUpdates, () => {
-    return {
-      available: false,
-      currentVersion: APP_VERSION,
-      message: 'Belum ada server pembaruan bertanda tangan yang dikonfigurasi. Tidak ada perubahan otomatis yang dilakukan.'
-    }
+  handle<void>(IPC.workspaceRevealFile, (_e, rawMediaId) => {
+    const id = idSchema.parse(rawMediaId)
+    const rec = ctx.db.getMediaById(id)
+    if (!rec) return
+    shell.showItemInFolder(ctx.media.resolveFullPath(rec.relativePath))
   })
 
-  handle<RecoveryInfo>(IPC.workspaceRefreshRecovery, () => buildRecoveryInfo(ctx))
+  handle<void>(IPC.workspaceCopyText, (_e, rawText) => {
+    if (typeof rawText === 'string') {
+      clipboard.writeText(rawText)
+    }
+  })
 
   // -------------------------------------------------------------------------
-  // Profiles (AK-01..06)
+  // Profiles
   // -------------------------------------------------------------------------
 
   handle(IPC.profilesCreate, (_e, rawInput) => {
@@ -220,7 +216,6 @@ export function registerIpcHandlers(ctx: IpcContext): void {
       alias: input.alias,
       avatarColor: input.avatarColor,
       icon: input.icon,
-      lastUrl: ctx.db.getSettings().baseUrl,
       authState: 'login_required'
     })
     void ctx.logger.log('profile.created', { profileId: created.id })
@@ -230,30 +225,10 @@ export function registerIpcHandlers(ctx: IpcContext): void {
 
   handle(IPC.profilesUpdate, (_e, rawId, rawPatch) => {
     const id = idSchema.parse(rawId)
-    const patch = updateProfilePatchSchema.parse(rawPatch ?? {})
+    const patch = updateProfileSchema.parse(rawPatch)
     const updated = ctx.db.updateProfile(id, patch)
     emitSnapshotChanged(ctx)
     return updated
-  })
-
-  handle<void>(IPC.profilesLogout, async (_e, rawId) => {
-    const id = idSchema.parse(rawId)
-    const profile = ctx.db.getProfile(id)
-    if (!profile) throw new Error('Profil tidak ditemukan')
-    ctx.views.destroyView(id)
-    await ctx.sessions.clearStorage(id)
-    ctx.db.setProfileAuthState(id, 'login_required', { bumpSessionEpoch: true })
-    ctx.notifications.notify({
-      profileId: id,
-      eventType: 'login_required',
-      dedupKey: `logout:${id}:${profile.sessionEpoch + 1}`,
-      windowsTitle: 'Perlu login ulang',
-      windowsBody: 'Satu profil telah keluar dari akun.',
-      inAppDetail: `Profil “${profile.alias}” telah keluar dari akun. Alias, media, dan histori tetap tersimpan.`,
-      actionLabel: 'Login ulang',
-      actionTarget: { screen: 'muse', profileId: id }
-    })
-    emitSnapshotChanged(ctx)
   })
 
   handle<void>(IPC.profilesSetAuthState, (_e, rawId, rawState) => {
@@ -262,51 +237,48 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     if (state !== 'unknown' && state !== 'authenticated' && state !== 'login_required') {
       throw new Error('Status autentikasi tidak valid')
     }
-    const prev = ctx.db.getProfile(id)
-    if (!prev) throw new Error('Profil tidak ditemukan')
-    const updated = ctx.db.setProfileAuthState(id, state)
-    if (state === 'authenticated') {
-      ctx.db.resolveActivitiesByType('login_required', id)
-      if (ctx.db.listProfiles().every((p) => p.authState !== 'login_required')) {
-        ctx.db.resolveActivitiesByType('login_required')
-      }
-    } else if (state === 'login_required') {
-      ctx.notifications.notify({
-        profileId: id,
-        eventType: 'login_required',
-        dedupKey: `auth_req:${id}:${updated.sessionEpoch}`,
-        windowsTitle: 'Perlu login ulang',
-        windowsBody: 'Sesi satu profil perlu diperbarui.',
-        inAppDetail: `Profil “${updated.alias}” membutuhkan login ulang.`,
-        actionLabel: 'Login ulang',
-        actionTarget: { screen: 'muse', profileId: id }
-      })
-    }
+    ctx.db.setProfileAuthState(id, state)
+    emitSnapshotChanged(ctx)
+  })
+
+  handle(IPC.profilesSetCooldown, (_e, rawId, rawUntil, rawNote) => {
+    const id = idSchema.parse(rawId)
+    const until =
+      rawUntil === null || rawUntil === undefined
+        ? null
+        : typeof rawUntil === 'number' && Number.isFinite(rawUntil)
+          ? rawUntil
+          : null
+    const note = typeof rawNote === 'string' && rawNote.trim() ? rawNote.trim().slice(0, 120) : null
+    const updated = ctx.db.setProfileCooldown(id, until, note)
+    emitSnapshotChanged(ctx)
+    return updated
+  })
+
+  handle<void>(IPC.profilesLogout, async (_e, rawId) => {
+    const id = idSchema.parse(rawId)
+    ctx.views.destroyView(id)
+    await ctx.sessions.clearStorage(id)
+    ctx.db.setProfileAuthState(id, 'login_required', { bumpSessionEpoch: true })
+    void ctx.logger.log('profile.logout', { profileId: id })
+    emitRuntime(ctx, id, ctx.views.getRuntimeStatus(id))
     emitSnapshotChanged(ctx)
   })
 
   handle(IPC.profilesDelete, async (_e, rawId, rawOpts) => {
     const id = idSchema.parse(rawId)
-    const opts = (rawOpts ?? { deleteMedia: false, deleteHistory: false }) as { deleteMedia: boolean; deleteHistory: boolean }
-    const profile = ctx.db.getProfile(id)
-    if (!profile) throw new Error('Profil tidak ditemukan')
-
+    const opts = (rawOpts as { deleteMedia?: boolean }) ?? {}
     const rt = ctx.views.getRuntimeStatus(id)
-    const activeJobs = ctx.db.listJobs().filter((j) => j.profileId === id && ['sending', 'processing', 'needs_action', 'uncertain'].includes(j.status))
-    const drafts = ctx.db.listDrafts().filter((d) => d.profileId === id)
-    const blockedReasons: string[] = []
-    if (rt.protection.hasActiveUpload) blockedReasons.push('Unggah sedang berlangsung')
-    if (rt.protection.hasActiveDownload) blockedReasons.push('Unduhan sedang berlangsung')
-    if (activeJobs.length > 0) blockedReasons.push(`Ada ${activeJobs.length} pekerjaan aktif/belum pasti`)
-    if (drafts.length > 0) blockedReasons.push(`Ada ${drafts.length} draf belum dihapus`)
-
-    if (blockedReasons.length > 0) {
-      return { ok: false, blockedReasons }
+    const blockers = rt.protection.reasons.filter((r) => r !== 'Keep Awake aktif')
+    if (blockers.length > 0) {
+      return { ok: false, blockedReasons: blockers }
     }
-
     ctx.views.destroyView(id)
-    await ctx.sessions.clearStorage(id)
-    ctx.db.deleteProfileTransactional(id, opts)
+    if (opts.deleteMedia) {
+      const owned = ctx.db.listMedia().filter((m) => m.profileId === id)
+      for (const m of owned) await ctx.media.deleteMedia(m.id)
+    }
+    ctx.db.deleteProfileTransactional(id, { deleteMedia: Boolean(opts.deleteMedia) })
     await ctx.sessions.purgePartitionOnDelete(id)
     void ctx.logger.log('profile.deleted', { profileId: id })
     emitSnapshotChanged(ctx)
@@ -316,275 +288,220 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   handle<void>(IPC.profilesClearCacheOnly, async (_e, rawId) => {
     const id = idSchema.parse(rawId)
     await ctx.sessions.clearCacheOnly(id)
+    void ctx.logger.log('profile.cache_cleared', { profileId: id })
   })
 
   handle<void>(IPC.profilesShowContextMenu, (_e, rawId) => {
     const id = idSchema.parse(rawId)
     const profile = ctx.db.getProfile(id)
     if (!profile) return
-    showProfileContextMenu(
-      {
-        sessions: ctx.sessions,
-        views: ctx.views,
-        getWindow: ctx.getWindow,
-        emitUiCommand: (cmd) => emitUiCommand(ctx, cmd),
-        onOpenProfile: (profileId) => emitUiCommand(ctx, { type: 'navigate', screen: 'muse', profileId }),
-        onLogoutProfile: async (profileId) => {
-          const p = ctx.db.getProfile(profileId)
-          if (!p) return
-          ctx.views.destroyView(profileId)
-          await ctx.sessions.clearStorage(profileId)
-          ctx.db.setProfileAuthState(profileId, 'login_required', { bumpSessionEpoch: true })
-          emitSnapshotChanged(ctx)
-        }
+    const rt = ctx.views.getRuntimeStatus(id)
+    showProfileContextMenu(ctx.getWindow(), profile, rt, {
+      onOpenMuse: () => emitUiCommand(ctx, { type: 'navigate', screen: 'muse', profileId: id }),
+      onToggleRendering: () => {
+        ctx.views.setRendering(id, !rt.isRendering, rt.activeShotId)
+        emitSnapshotChanged(ctx)
       },
-      profile
-    )
+      onSetCooldown: (minutes) => {
+        const until = minutes ? Date.now() + minutes * 60_000 : null
+        ctx.db.setProfileCooldown(id, until, minutes ? `Limit (${Math.round(minutes / 60)} jam)` : null)
+        emitSnapshotChanged(ctx)
+      },
+      onHibernate: () => {
+        const res = ctx.views.hibernateIfSafe(id, true)
+        emitUiCommand(ctx, {
+          type: 'toast',
+          message: res.released ? `“${profile.alias}” ditidurkan.` : `Dilindungi: ${res.reasons.join(', ')}`,
+          tone: res.released ? 'info' : 'error'
+        })
+      },
+      onClearCache: () => {
+        void ctx.sessions.clearCacheOnly(id).then(() => {
+          emitUiCommand(ctx, { type: 'toast', message: `Cache “${profile.alias}” dibersihkan.`, tone: 'success' })
+        })
+      },
+      onEdit: () => emitUiCommand(ctx, { type: 'open-profile-modal', mode: 'edit', profileId: id }),
+      onLogout: () => {
+        ctx.views.destroyView(id)
+        void ctx.sessions.clearStorage(id).then(() => {
+          ctx.db.setProfileAuthState(id, 'login_required', { bumpSessionEpoch: true })
+          emitSnapshotChanged(ctx)
+          emitUiCommand(ctx, { type: 'toast', message: `Sesi “${profile.alias}” dikeluarkan.`, tone: 'info' })
+        })
+      },
+      onDelete: () => emitUiCommand(ctx, { type: 'open-delete-profile', profileId: id })
+    })
   })
 
   // -------------------------------------------------------------------------
-  // Quota Observations (KU-01..05)
+  // Cinema Studio Projects & Shots
   // -------------------------------------------------------------------------
 
-  handle(IPC.quotaRecord, (_e, rawInput) => {
-    const input = recordObservationSchema.parse(rawInput)
-    const prevLatest = ctx.db.listObservations(input.profileId).find((o) => o.quotaType === input.quotaType)
-    const obs = ctx.db.recordQuotaObservationTransactional(input)
-
-    const profile = ctx.db.getProfile(input.profileId)
-    if (profile && prevLatest?.status !== obs.status) {
-      if (obs.status === 'limit') {
-        ctx.notifications.notify({
-          profileId: profile.id,
-          eventType: obs.quotaType === 'video' ? 'limit_video' : 'limit_general',
-          dedupKey: `limit:${profile.id}:${obs.quotaType}:${new Date(obs.observedAtUtc).toISOString().slice(0, 13)}`,
-          windowsTitle: obs.quotaType === 'video' ? 'Batas video tercapai' : 'Batas umum tercapai',
-          windowsBody: 'Satu profil mencapai batas kuota.',
-          inAppDetail: `Profil “${profile.alias}” tercatat mencapai ${obs.quotaType === 'video' ? 'VIDEO LIMIT' : 'LIMIT umum'}.`,
-          actionLabel: 'Lihat detail kuota',
-          actionTarget: { screen: 'profile-detail', profileId: profile.id }
-        })
-      } else if (prevLatest?.status === 'limit' && obs.status === 'available' && !obs.conflict) {
-        ctx.notifications.notify({
-          profileId: profile.id,
-          eventType: 'quota_recovered',
-          dedupKey: `recover:${profile.id}:${obs.quotaType}:${obs.id}`,
-          windowsTitle: 'Kuota kembali tersedia',
-          windowsBody: 'Kuota satu profil terverifikasi pulih.',
-          inAppDetail: `Kuota ${obs.quotaType === 'video' ? 'video' : 'umum'} profil “${profile.alias}” kembali tersedia.`,
-          actionLabel: 'Buka profil',
-          actionTarget: { screen: 'profile-detail', profileId: profile.id }
-        })
-      }
-    }
-
+  handle(IPC.studioCreateProject, (_e, rawInput) => {
+    const input = createProjectSchema.parse(rawInput)
+    const proj = ctx.db.createProject(input)
     emitSnapshotChanged(ctx)
-    return obs
+    return proj
   })
 
-  handle(IPC.quotaGetProfile, (_e, rawId) => {
+  handle(IPC.studioUpdateProject, (_e, rawId, rawPatch) => {
     const id = idSchema.parse(rawId)
-    return {
-      observations: ctx.db.listObservations(id),
-      transitions: ctx.db.listTransitions(id)
-    }
-  })
-
-  // -------------------------------------------------------------------------
-  // Video Jobs (VD-02..06)
-  // -------------------------------------------------------------------------
-
-  handle(IPC.jobsStartManaged, (_e, rawInput) => {
-    const input = startJobSchema.parse(rawInput)
-    const res = ctx.db.startManagedJobTransactional(input)
-    if (res.ok && res.job) {
-      ctx.views.notifyJobsChanged(input.profileId)
-      void ctx.logger.log('job.started', { profileId: input.profileId })
-    }
+    const patch = updateProjectSchema.parse(rawPatch)
+    const proj = ctx.db.updateProject(id, patch)
     emitSnapshotChanged(ctx)
-    return res
+    return proj
   })
 
-  handle(IPC.jobsUpdateStatus, (_e, rawJobId, rawPatch) => {
-    const jobId = idSchema.parse(rawJobId)
-    const patch = updateJobStatusSchema.parse(rawPatch)
-    const updated = ctx.db.updateJobStatus(jobId, patch)
-    ctx.views.notifyJobsChanged(updated.profileId)
+  handle<void>(IPC.studioDeleteProject, (_e, rawId) => {
+    ctx.db.deleteProject(idSchema.parse(rawId))
+    emitSnapshotChanged(ctx)
+  })
 
-    const profile = ctx.db.getProfile(updated.profileId)
-    if (updated.status === 'completed') {
-      ctx.notifications.notify({
-        profileId: updated.profileId,
-        eventType: 'video_done',
-        dedupKey: `job_done:${updated.id}`,
-        windowsTitle: 'Pekerjaan video selesai',
-        windowsBody: 'Satu pekerjaan video telah selesai.',
-        inAppDetail: `Pekerjaan “${updated.title}” pada “${profile?.alias ?? 'profil'}” selesai di Muse.`,
-        actionLabel: 'Lihat hasil',
-        actionTarget: { screen: 'activity', tab: 'jobs', jobId: updated.id }
-      })
-    } else if (updated.status === 'rejected_or_failed') {
-      ctx.notifications.notify({
-        profileId: updated.profileId,
-        eventType: 'video_failed',
-        dedupKey: `job_fail:${updated.id}`,
-        windowsTitle: 'Pekerjaan video gagal',
-        windowsBody: 'Satu pekerjaan video tidak berhasil.',
-        inAppDetail: `Pekerjaan “${updated.title}” gagal: ${updated.failureReason ?? 'lihat detail di Muse'}.`,
-        actionLabel: 'Lihat penyebab',
-        actionTarget: { screen: 'activity', tab: 'jobs', jobId: updated.id }
-      })
-    } else if (updated.status === 'needs_action') {
-      ctx.notifications.notify({
-        profileId: updated.profileId,
-        eventType: 'needs_approval',
-        dedupKey: `job_action:${updated.id}`,
-        windowsTitle: 'Memerlukan tindakan',
-        windowsBody: 'Agen Muse menunggu persetujuan Anda.',
-        inAppDetail: `Pekerjaan “${updated.title}” pada “${profile?.alias ?? 'profil'}” menunggu tinjauan Anda.`,
-        actionLabel: 'Tinjau permintaan',
-        actionTarget: { screen: 'muse', profileId: updated.profileId }
-      })
+  handle(IPC.studioCreateShot, (_e, rawInput) => {
+    const input = createShotSchema.parse(rawInput)
+    const shot = ctx.db.createShot(input as Parameters<AppDatabase['createShot']>[0])
+    emitSnapshotChanged(ctx)
+    return shot
+  })
+
+  handle(IPC.studioUpdateShot, (_e, rawId, rawPatch) => {
+    const id = idSchema.parse(rawId)
+    const patch = updateShotSchema.parse(rawPatch)
+    const shot = ctx.db.updateShot(id, patch as Parameters<AppDatabase['updateShot']>[1])
+    emitSnapshotChanged(ctx)
+    return shot
+  })
+
+  handle(IPC.studioDuplicateShot, (_e, rawId) => {
+    const shot = ctx.db.duplicateShot(idSchema.parse(rawId))
+    emitSnapshotChanged(ctx)
+    return shot
+  })
+
+  handle<void>(IPC.studioReorderShot, (_e, rawShotId, rawDir) => {
+    const dir = rawDir === 'up' ? 'up' : 'down'
+    ctx.db.reorderShot(idSchema.parse(rawShotId), dir)
+    emitSnapshotChanged(ctx)
+  })
+
+  handle<void>(IPC.studioDeleteShot, (_e, rawId) => {
+    ctx.db.deleteShot(idSchema.parse(rawId))
+    emitSnapshotChanged(ctx)
+  })
+
+  handle(IPC.studioLaunchShot, (_e, rawInput) => {
+    const payload = rawInput as { shotId?: string; profileId?: string | null }
+    const shotId = idSchema.parse(payload.shotId)
+    const shot = ctx.db.getShot(shotId)
+    if (!shot) return { ok: false, reason: 'Shot tidak ditemukan.' }
+
+    const profiles = ctx.db.listProfiles()
+    if (profiles.length === 0) {
+      return { ok: false, reason: 'Tambahkan minimal 1 akun Muse terlebih dahulu.' }
     }
 
-    emitSnapshotChanged(ctx)
-    return updated
-  })
+    const chosen =
+      (payload.profileId ? ctx.db.getProfile(payload.profileId) : null) ??
+      pickBestAccountForShot(profiles, ctx.views.getAllRuntime(), shot.assignedProfileId) ??
+      profiles[0]
 
-  handle(IPC.jobsCloseAmbiguous, (_e, rawJobId) => {
-    const jobId = idSchema.parse(rawJobId)
-    const updated = ctx.db.closeAmbiguousJobLocally(jobId)
-    ctx.views.notifyJobsChanged(updated.profileId)
-    void ctx.logger.log('job.closed_locally', { profileId: updated.profileId })
-    emitSnapshotChanged(ctx)
-    return updated
-  })
+    const finalPrompt = shot.customPromptOverride?.trim() ? shot.customPromptOverride : shot.compiledPrompt
+    clipboard.writeText(finalPrompt)
 
-  handle(IPC.jobsMarkDownload, (_e, rawJobId, rawState, rawMediaId) => {
-    const jobId = idSchema.parse(rawJobId)
-    const updated = ctx.db.markJobDownloadState(jobId, rawState as DownloadState, typeof rawMediaId === 'string' ? rawMediaId : null)
-    emitSnapshotChanged(ctx)
-    return updated
-  })
-
-  // -------------------------------------------------------------------------
-  // Drafts & Context Continuation (CT-01, CT-02)
-  // -------------------------------------------------------------------------
-
-  handle(IPC.draftsSave, (_e, rawInput) => {
-    const input = saveDraftSchema.parse(rawInput)
-    const saved = ctx.db.saveDraft(input)
-    emitSnapshotChanged(ctx)
-    return saved
-  })
-
-  handle<void>(IPC.draftsDelete, (_e, rawId) => {
-    ctx.db.deleteDraft(idSchema.parse(rawId))
-    emitSnapshotChanged(ctx)
-  })
-
-  handle(IPC.draftsPreviewContext, (_e, rawInput) => {
-    const inp = rawInput as {
-      sourceProfileId: string
-      targetProfileId: string
-      sourceDraftId: string | null
-      maxChars: number
-      extraText: string
-      requiredMediaIds: string[]
-      optionalMediaIds: string[]
+    const openRes = ctx.views.openProfile(chosen, { activeShotId: shot.id })
+    if (openRes.deferred) {
+      return { ok: false, reason: openRes.reason ?? 'RAM terbatas untuk membuka halaman Muse.' }
     }
-    const drafts = ctx.db.listDrafts()
-    const draft = inp.sourceDraftId ? (drafts.find((d) => d.id === inp.sourceDraftId) ?? null) : null
-    const allMedia = ctx.media.listWithDiskStatus()
-    const reqSet = new Set(inp.requiredMediaIds)
-    const optSet = new Set(inp.optionalMediaIds)
-    return buildContextContinuationPreview({
-      sourceProfileId: inp.sourceProfileId,
-      targetProfileId: inp.targetProfileId,
-      draft,
-      extraText: inp.extraText ?? '',
-      requiredMedia: allMedia.filter((m) => reqSet.has(m.id)),
-      optionalMedia: allMedia.filter((m) => optSet.has(m.id)),
-      maxChars: inp.maxChars || 4000
+
+    ctx.db.updateShot(shot.id, {
+      assignedProfileId: chosen.id,
+      status: shot.status === 'done' ? 'done' : 'in_muse'
     })
+    emitSnapshotChanged(ctx)
+    emitUiCommand(ctx, { type: 'navigate', screen: 'muse', profileId: chosen.id, shotId: shot.id })
+    emitUiCommand(ctx, {
+      type: 'toast',
+      message: `Prompt disalin ke clipboard! Tempel (Ctrl+V) di “${chosen.alias}” & klik Generate.`,
+      tone: 'success'
+    })
+    return { ok: true, profileId: chosen.id }
   })
 
   // -------------------------------------------------------------------------
-  // Media (MD-01..03)
+  // Media Vault
   // -------------------------------------------------------------------------
 
-  handle(IPC.mediaImportFiles, async (_e, rawProfileId) => {
-    const profileId = typeof rawProfileId === 'string' ? idSchema.parse(rawProfileId) : null
+  handle(IPC.mediaImportReferences, async (_e, rawProfileId) => {
     const win = ctx.getWindow()
-    const res = await dialog.showOpenDialog(win!, {
-      title: 'Pilih media atau dokumen lokal',
-      properties: ['openFile', 'multiSelections']
+    const picked = await dialog.showOpenDialog(win!, {
+      title: 'Impor Aset Referensi (Gambar / Video / Audio)',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'Media Sinema', extensions: ['png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'webm', 'mp3', 'wav', 'm4a'] },
+        { name: 'Semua Berkas', extensions: ['*'] }
+      ]
     })
-    if (res.canceled || res.filePaths.length === 0) return { imported: [] as MediaItem[], skipped: [] }
-
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return { imported: [], skipped: [] }
+    }
+    const profileId = typeof rawProfileId === 'string' && rawProfileId ? rawProfileId : null
     const imported: MediaItem[] = []
     const skipped: Array<{ name: string; reason: string }> = []
-    for (const fp of res.filePaths) {
-      try {
-        const out = await ctx.media.importLocalFile(fp, profileId)
-        imported.push(out.item)
-      } catch (err) {
-        skipped.push({ name: fp, reason: err instanceof Error ? err.message : String(err) })
-      }
+    for (const filePath of picked.filePaths) {
+      const res = await ctx.media.importFileAtomic(filePath, {
+        profileId,
+        assetKind: 'reference'
+      })
+      if (res.ok && res.item) imported.push(res.item)
+      else skipped.push({ name: path.basename(filePath), reason: res.reason ?? 'Dilewati' })
     }
     emitSnapshotChanged(ctx)
     return { imported, skipped }
   })
 
-  handle(IPC.mediaRelink, async (_e, rawMediaId) => {
+  handle<void>(IPC.mediaLinkToShot, (_e, rawMediaId, rawShotId, rawRole) => {
     const mediaId = idSchema.parse(rawMediaId)
-    const win = ctx.getWindow()
-    const res = await dialog.showOpenDialog(win!, {
-      title: 'Temukan ulang berkas lokal',
-      properties: ['openFile']
-    })
-    if (res.canceled || !res.filePaths[0]) return null
-    const updated = await ctx.media.relinkMedia(mediaId, res.filePaths[0])
-    emitSnapshotChanged(ctx)
-    return updated
-  })
-
-  handle<void>(IPC.mediaDelete, async (_e, rawMediaId) => {
-    await ctx.media.deleteMedia(idSchema.parse(rawMediaId))
-    emitSnapshotChanged(ctx)
-  })
-
-  handle<string>(IPC.mediaCopyPath, (_e, rawMediaId) => {
-    const item = ctx.media.listWithDiskStatus().find((m) => m.id === idSchema.parse(rawMediaId))
-    if (!item) throw new Error('Berkas tidak ditemukan')
-    return ctx.media.resolveFullPath(item.relativePath)
-  })
-
-  // -------------------------------------------------------------------------
-  // Activities
-  // -------------------------------------------------------------------------
-
-  handle<void>(IPC.activitiesResolve, (_e, rawId) => {
-    ctx.db.resolveActivity(idSchema.parse(rawId))
+    const shotId = idSchema.parse(rawShotId)
+    const shot = ctx.db.getShot(shotId)
+    if (!shot) throw new Error('Shot tidak ditemukan')
+    if (rawRole === 'output') {
+      ctx.db.linkOutputMediaToShot(mediaId, shotId)
+    } else {
+      const role = String(rawRole) as 'character' | 'product' | 'first_frame' | 'style' | 'extend_clip'
+      const exists = shot.spec.references.some((r) => r.mediaId === mediaId)
+      const nextRefs = exists
+        ? shot.spec.references.map((r) => (r.mediaId === mediaId ? { ...r, role } : r))
+        : [...shot.spec.references, { mediaId, role }]
+      ctx.db.updateShot(shotId, { spec: { ...shot.spec, references: nextRefs } })
+    }
     emitSnapshotChanged(ctx)
   })
 
-  handle<void>(IPC.activitiesClearClosed, () => {
-    ctx.db.clearClosedActivities()
+  handle<void>(IPC.mediaDelete, async (_e, rawId) => {
+    await ctx.media.deleteMedia(idSchema.parse(rawId))
     emitSnapshotChanged(ctx)
   })
 
+  handle(IPC.mediaCopyPath, (_e, rawId) => {
+    const id = idSchema.parse(rawId)
+    const rec = ctx.db.getMediaById(id)
+    if (!rec) throw new Error('Media tidak ditemukan')
+    const full = ctx.media.resolveFullPath(rec.relativePath)
+    clipboard.writeText(full)
+    return full
+  })
+
   // -------------------------------------------------------------------------
-  // Backup & Restore (BK-01..03)
+  // Backups
   // -------------------------------------------------------------------------
 
-  handle<BackupRecord>(IPC.backupCreateManual, async (_e, rawOpts) => {
-    const opts = (rawOpts ?? {}) as { includeMediaIds?: string[]; passphrase?: string; label?: string }
+  handle(IPC.backupCreateManual, async (_e, rawOpts) => {
+    const opts = (rawOpts as { includeMediaIds?: string[]; passphrase?: string; label?: string }) ?? {}
     const rec = await ctx.backups.createBackup({
       kind: 'manual',
       includeMediaIds: opts.includeMediaIds ?? [],
       passphrase: opts.passphrase || undefined,
-      label: opts.label || 'manual'
+      label: opts.label ?? 'manual'
     })
     emitSnapshotChanged(ctx)
     return rec
@@ -592,56 +509,41 @@ export function registerIpcHandlers(ctx: IpcContext): void {
 
   handle(IPC.backupRestore, async (_e, rawBackupId, rawOpts) => {
     const backupId = idSchema.parse(rawBackupId)
-    const opts = (rawOpts ?? {}) as { passphrase?: string; profiles?: boolean; stats?: boolean; drafts?: boolean; settings?: boolean }
+    const opts = (rawOpts as { passphrase?: string; profiles?: boolean; studio?: boolean; settings?: boolean }) ?? {}
     const res = await ctx.backups.restoreFromBackup(backupId, opts)
     if (res.ok) emitSnapshotChanged(ctx)
     return res
   })
 
   handle(IPC.backupExportEncrypted, async (_e, rawOpts) => {
-    const opts = rawOpts as { includeMediaIds: string[]; passphrase: string }
+    const opts = rawOpts as { includeMediaIds?: string[]; passphrase?: string }
+    if (!opts?.passphrase || opts.passphrase.length < 6) {
+      return { ok: false, message: 'Kata sandi enkripsi minimal 6 karakter.' }
+    }
     const win = ctx.getWindow()
     const save = await dialog.showSaveDialog(win!, {
-      title: 'Ekspor Cadangan Terenkripsi',
+      title: 'Simpan Cadangan Terenkripsi',
       defaultPath: `akun-muse-backup-${new Date().toISOString().slice(0, 10)}.ambak.enc`,
-      filters: [{ name: 'Cadangan Akun Muse Terenkripsi', extensions: ['enc'] }]
+      filters: [{ name: 'Cadangan Terenkripsi', extensions: ['enc'] }]
     })
-    if (save.canceled || !save.filePath) return { ok: false, message: 'Ekspor dibatalkan' }
+    if (save.canceled || !save.filePath) return { ok: false, message: 'Dibatalkan.' }
     await ctx.backups.exportEncryptedToFile(save.filePath, opts.passphrase, opts.includeMediaIds ?? [])
     emitSnapshotChanged(ctx)
     return { ok: true, filePath: save.filePath, message: 'Cadangan terenkripsi berhasil disimpan.' }
   })
 
   // -------------------------------------------------------------------------
-  // Diagnostics (PV-03)
-  // -------------------------------------------------------------------------
-
-  handle(IPC.diagnosticsPreview, () => ctx.logger.preview())
-
-  handle(IPC.diagnosticsExport, async () => {
-    const win = ctx.getWindow()
-    const save = await dialog.showSaveDialog(win!, {
-      title: 'Simpan Laporan Diagnostik Tersaring',
-      defaultPath: `akun-muse-diag-${new Date().toISOString().slice(0, 10)}.jsonl`,
-      filters: [{ name: 'Log JSONL', extensions: ['jsonl', 'txt'] }]
-    })
-    if (save.canceled || !save.filePath) return { ok: false }
-    await ctx.logger.exportToFile(save.filePath)
-    return { ok: true, filePath: save.filePath }
-  })
-
-  // -------------------------------------------------------------------------
-  // View (HB-01..03)
+  // Views & Hibernation
   // -------------------------------------------------------------------------
 
   handle(IPC.viewOpenProfile, (_e, rawId, rawOpts) => {
     const id = idSchema.parse(rawId)
     const profile = ctx.db.getProfile(id)
     if (!profile) throw new Error('Profil tidak ditemukan')
-    const opts = rawOpts as { targetUrl?: string } | undefined
+    const opts = rawOpts as { targetUrl?: string; activeShotId?: string | null } | undefined
     const res = ctx.views.openProfile(profile, opts)
     if (res.deferred) {
-      emitUiCommand(ctx, { type: 'page-deferred', profileId: id, reason: res.reason ?? 'Sumber daya terbatas' })
+      emitUiCommand(ctx, { type: 'page-deferred', profileId: id, reason: res.reason ?? 'RAM terbatas' })
     }
     emitSnapshotChanged(ctx)
     return res
@@ -683,24 +585,35 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     ctx.views.setKeepAwake(idSchema.parse(rawId), Boolean(enabled))
   })
 
-  handle<void>(IPC.viewSetDirtyPrompt, (_e, rawId, dirty) => {
-    ctx.views.setDirtyPrompt(idSchema.parse(rawId), Boolean(dirty))
+  handle<void>(IPC.viewSetRendering, (_e, rawId, enabled, rawShotId) => {
+    const id = idSchema.parse(rawId)
+    const shotId = typeof rawShotId === 'string' && rawShotId ? rawShotId : rawShotId === null ? null : undefined
+    ctx.views.setRendering(id, Boolean(enabled), shotId)
+    if (shotId && typeof shotId === 'string') {
+      ctx.db.updateShot(shotId, { status: enabled ? 'rendering' : 'in_muse' })
+    }
+    emitSnapshotChanged(ctx)
   })
 
-  handle(IPC.viewHibernateIfSafe, (_e, rawId) => {
-    return ctx.views.hibernateIfSafe(idSchema.parse(rawId))
+  handle<void>(IPC.viewSetActiveShot, (_e, rawId, rawShotId) => {
+    ctx.views.setActiveShot(idSchema.parse(rawId), typeof rawShotId === 'string' && rawShotId ? rawShotId : null)
+  })
+
+  handle(IPC.viewHibernateAllIdle, () => {
+    const released = ctx.views.hibernateAllSafeHidden(false)
+    emitSnapshotChanged(ctx)
+    return released
   })
 
   // -------------------------------------------------------------------------
-  // Window Exit Confirmation (RC-01)
+  // Window Exit Confirmation
   // -------------------------------------------------------------------------
 
   handle<void>(IPC.windowConfirmExit, (_e, rawAction) => {
     const win = ctx.getWindow()
     if (!win || win.isDestroyed()) return
-    if (rawAction === 'minimize') {
-      win.minimize()
-    } else if (rawAction === 'quit') {
+    if (rawAction === 'minimize') win.minimize()
+    else if (rawAction === 'quit') {
       ctx.allowCloseOnce()
       win.close()
     }

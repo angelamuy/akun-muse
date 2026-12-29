@@ -1,8 +1,13 @@
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { APP_VERSION, RETENTION_LOGS_DAYS } from '../../shared/constants'
-import type { DiagnosticPreview } from '../../shared/types'
+import { APP_VERSION, LOG_RETENTION_DAYS } from '../../shared/constants'
+
+export interface DiagnosticPreview {
+  lines: string[]
+  fileCount: number
+  path: string
+}
 
 export interface DiagnosticEntry {
   ts: string
@@ -57,7 +62,7 @@ export class SanitizedLogger {
 
   async pruneOldLogs(): Promise<number> {
     const entries = await fs.readdir(this.logsDir, { withFileTypes: true }).catch(() => [])
-    const cutoffMs = this.now() - RETENTION_LOGS_DAYS * 24 * 60 * 60_000
+    const cutoffMs = this.now() - LOG_RETENTION_DAYS * 24 * 60 * 60_000
     let removed = 0
     for (const e of entries) {
       if (!e.isFile() || !e.name.startsWith('diag-') || !e.name.endsWith('.jsonl')) continue

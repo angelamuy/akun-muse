@@ -1,15 +1,12 @@
 import { create } from 'zustand'
-import { buildCapabilityMatrix } from '../../../shared/capabilities'
-import { APP_VERSION, DISK_RECOVER_BYTES, DISK_WARN_BYTES } from '../../../shared/constants'
+import { APP_VERSION } from '../../../shared/constants'
 import { createDefaultSettings } from '../../../shared/schemas'
 import type {
   AppScreen,
   AppSettings,
-  DashboardFilter,
   ExitRiskItem,
   NavigateAction,
   ProfileRuntimeStatus,
-  QuotaType,
   ResourceMetrics,
   UiCommand,
   WorkspaceSnapshot
@@ -19,10 +16,6 @@ export type ModalState =
   | { type: 'profile'; mode: 'create' }
   | { type: 'profile'; mode: 'edit'; profileId: string }
   | { type: 'delete-profile'; profileId: string }
-  | { type: 'record-observation'; profileId: string; quotaType: QuotaType }
-  | { type: 'start-job'; profileId: string }
-  | { type: 'ambiguous-job'; jobId: string }
-  | { type: 'continue-context'; sourceProfileId: string }
   | { type: 'backup-restore'; backupId?: string }
   | { type: 'exit-confirm'; risks: ExitRiskItem[] }
   | { type: 'reload-confirm'; profileId: string; action: NavigateAction; reasons: string[] }
@@ -36,15 +29,11 @@ export interface ToastState {
 
 const EMPTY_SNAPSHOT: WorkspaceSnapshot = {
   appVersion: APP_VERSION,
-  isPreviewRelease: true,
   settings: createDefaultSettings(),
   profiles: [],
-  observations: [],
-  transitions: [],
-  jobs: [],
-  drafts: [],
+  projects: [],
+  shots: [],
   media: [],
-  activities: [],
   backups: [],
   runtime: {},
   metrics: {
@@ -62,14 +51,9 @@ const EMPTY_SNAPSHOT: WorkspaceSnapshot = {
     livePageCount: 0,
     protectedPageCount: 0
   },
-  capabilities: buildCapabilityMatrix(),
   recovery: {
     dbCorrupted: false,
     corruptReason: null,
-    hadUncleanShutdown: false,
-    uncertainJobsCount: 0,
-    interruptedDownloadsCount: 0,
-    loginRequiredCount: 0,
     lastVerifiedBackup: null
   },
   storage: {
@@ -78,9 +62,7 @@ const EMPTY_SNAPSHOT: WorkspaceSnapshot = {
     mediaDir: '',
     backupsDir: '',
     logsDir: '',
-    diskFreeBytes: null,
-    diskWarnBytes: DISK_WARN_BYTES,
-    diskRecoverBytes: DISK_RECOVER_BYTES
+    diskFreeBytes: null
   }
 }
 
@@ -89,54 +71,61 @@ interface AppState {
   snap: WorkspaceSnapshot
   screen: AppScreen
   selectedProfileId: string | null
-  activityTab: 'jobs' | 'results' | 'drafts' | 'notifications'
-  dashboardFilter: DashboardFilter
-  searchQuery: string
-  searchFocusTick: number
+  selectedProjectId: string | null
+  selectedShotId: string | null
   modal: ModalState
   toast: ToastState | null
   isDark: boolean
-  deferredNotice: { profileId: string; reason: string } | null
 
   init: () => Promise<void>
-  refresh: () => Promise<void>
-  navigate: (screen: AppScreen, opts?: { profileId?: string; tab?: AppState['activityTab']; openMuse?: boolean; targetUrl?: string }) => Promise<void>
-  openProfileInMuse: (profileId: string, targetUrl?: string) => Promise<void>
-  setDashboardFilter: (filter: DashboardFilter) => void
-  setSearchQuery: (q: string) => void
-  triggerSearchFocus: () => void
-  setActivityTab: (tab: AppState['activityTab']) => void
+  refreshSnapshot: () => Promise<void>
+  navigate: (screen: AppScreen, opts?: { profileId?: string; shotId?: string; targetUrl?: string }) => Promise<void>
+  setSelectedProject: (projectId: string | null) => void
+  setSelectedShot: (shotId: string | null) => void
+  updateSettings: (patch: Partial<AppSettings>) => Promise<void>
   setModal: (modal: ModalState) => void
-  clearDeferredNotice: () => void
   showToast: (message: string, tone?: ToastState['tone']) => void
   setIsDark: (dark: boolean) => void
-  updateSettings: (patch: Partial<AppSettings>) => Promise<void>
-  cycleProfile: (dir: 1 | -1) => void
+  cycleProfile: (direction: 1 | -1) => void
 }
 
-let listenersBound = false
-let toastSeq = 0
 let toastTimer: ReturnType<typeof setTimeout> | null = null
+let unsubs: Array<() => void> = []
 
-const api = (): typeof window.akunMuse => window.akunMuse
+function reconcileSelection(
+  snap: WorkspaceSnapshot,
+  prevProjectId: string | null,
+  prevShotId: string | null,
+  prevProfileId: string | null
+): { projectId: string | null; shotId: string | null; profileId: string | null } {
+  const projectId =
+    prevProjectId && snap.projects.some((p) => p.id === prevProjectId)
+      ? prevProjectId
+      : (snap.projects[0]?.id ?? null)
 
-export function errorMessage(err: unknown): string {
-  if (err instanceof Error) {
-    const m = err.message.match(/Error: (.*)$/)
-    return m ? m[1] : err.message
-  }
-  return String(err)
+  const projectShots = projectId ? snap.shots.filter((s) => s.projectId === projectId) : []
+  const shotId =
+    prevShotId && projectShots.some((s) => s.id === prevShotId)
+      ? prevShotId
+      : (projectShots[0]?.id ?? null)
+
+  const profileId =
+    prevProfileId && snap.profiles.some((p) => p.id === prevProfileId)
+      ? prevProfileId
+      : (snap.profiles[0]?.id ?? null)
+
+  return { projectId, shotId, profileId }
 }
 
-function handleUiCommand(cmd: UiCommand, get: () => AppState): void {
-  const s = get()
+function handleUiCommand(cmd: UiCommand): void {
+  const s = useAppStore.getState()
   switch (cmd.type) {
     case 'navigate':
-      void s.navigate(cmd.screen, {
-        profileId: cmd.profileId,
-        tab: cmd.focusTab as AppState['activityTab'] | undefined,
-        openMuse: cmd.screen === 'muse'
-      })
+      if (cmd.shotId) {
+        const shot = s.snap.shots.find((x) => x.id === cmd.shotId)
+        if (shot) useAppStore.setState({ selectedProjectId: shot.projectId, selectedShotId: shot.id })
+      }
+      void s.navigate(cmd.screen, { profileId: cmd.profileId, shotId: cmd.shotId })
       break
     case 'open-profile-modal':
       s.setModal(
@@ -148,9 +137,6 @@ function handleUiCommand(cmd: UiCommand, get: () => AppState): void {
     case 'open-delete-profile':
       s.setModal({ type: 'delete-profile', profileId: cmd.profileId })
       break
-    case 'open-record-observation':
-      s.setModal({ type: 'record-observation', profileId: cmd.profileId, quotaType: cmd.quotaType })
-      break
     case 'open-exit-confirm':
       s.setModal({ type: 'exit-confirm', risks: cmd.risks })
       break
@@ -160,16 +146,12 @@ function handleUiCommand(cmd: UiCommand, get: () => AppState): void {
     case 'toast':
       s.showToast(cmd.message, cmd.tone)
       break
-    case 'shortcut-search':
-      if (s.modal !== null) return
-      s.triggerSearchFocus()
-      break
     case 'shortcut-cycle-profile':
       if (s.modal !== null) return
       s.cycleProfile(cmd.direction)
       break
     case 'page-deferred':
-      useAppStore.setState({ deferredNotice: { profileId: cmd.profileId, reason: cmd.reason } })
+      s.showToast(cmd.reason, 'error')
       break
   }
 }
@@ -177,121 +159,131 @@ function handleUiCommand(cmd: UiCommand, get: () => AppState): void {
 export const useAppStore = create<AppState>((set, get) => ({
   ready: false,
   snap: EMPTY_SNAPSHOT,
-  screen: 'dashboard',
+  screen: 'studio',
   selectedProfileId: null,
-  activityTab: 'jobs',
-  dashboardFilter: 'all',
-  searchQuery: '',
-  searchFocusTick: 0,
+  selectedProjectId: null,
+  selectedShotId: null,
   modal: null,
   toast: null,
-  isDark: false,
-  deferredNotice: null,
+  isDark: true,
 
   init: async () => {
-    if (!listenersBound) {
-      listenersBound = true
-      api().events.onSnapshotChanged(() => {
-        void get().refresh()
-      })
-      api().events.onRuntimeUpdate(({ profileId, status }: { profileId: string; status: ProfileRuntimeStatus }) => {
-        set((s) => ({
+    for (const u of unsubs) u()
+    unsubs = []
+
+    const snap = await window.akunMuse.workspace.getSnapshot()
+    const sel = reconcileSelection(snap, null, null, null)
+    set({
+      snap,
+      ready: true,
+      selectedProjectId: sel.projectId,
+      selectedShotId: sel.shotId,
+      selectedProfileId: sel.profileId
+    })
+
+    unsubs.push(
+      window.akunMuse.events.onSnapshotChanged(() => {
+        void get().refreshSnapshot()
+      }),
+      window.akunMuse.events.onRuntimeUpdate(({ profileId, status }: { profileId: string; status: ProfileRuntimeStatus }) => {
+        set((st) => ({
           snap: {
-            ...s.snap,
-            runtime: { ...s.snap.runtime, [profileId]: status }
+            ...st.snap,
+            runtime: { ...st.snap.runtime, [profileId]: status }
           }
         }))
-      })
-      api().events.onMetricsUpdate((metrics: ResourceMetrics) => {
-        set((s) => ({ snap: { ...s.snap, metrics } }))
-      })
-      api().events.onUiCommand((cmd) => {
-        handleUiCommand(cmd, get)
-      })
-    }
-    const snap = await api().workspace.getSnapshot()
-    set({ ready: true, snap })
+      }),
+      window.akunMuse.events.onMetricsUpdate((metrics: ResourceMetrics) => {
+        set((st) => ({ snap: { ...st.snap, metrics } }))
+      }),
+      window.akunMuse.events.onUiCommand(handleUiCommand)
+    )
   },
 
-  refresh: async () => {
-    try {
-      const snap = await api().workspace.getSnapshot()
-      set((s) => {
-        const stillExists =
-          s.selectedProfileId !== null && snap.profiles.some((p) => p.id === s.selectedProfileId)
-        return {
-          snap,
-          selectedProfileId: stillExists ? s.selectedProfileId : null,
-          screen: !stillExists && (s.screen === 'muse' || s.screen === 'profile-detail') ? 'dashboard' : s.screen
-        }
-      })
-    } catch {
-      // ignore transient errors
-    }
+  refreshSnapshot: async () => {
+    const snap = await window.akunMuse.workspace.getSnapshot()
+    set((st) => {
+      const sel = reconcileSelection(snap, st.selectedProjectId, st.selectedShotId, st.selectedProfileId)
+      return {
+        snap,
+        selectedProjectId: sel.projectId,
+        selectedShotId: sel.shotId,
+        selectedProfileId: sel.profileId
+      }
+    })
   },
 
   navigate: async (screen, opts) => {
-    if (screen === 'muse' && opts?.profileId) {
-      await get().openProfileInMuse(opts.profileId, opts.targetUrl)
+    const st = get()
+    const profileId = opts?.profileId ?? st.selectedProfileId ?? st.snap.profiles[0]?.id ?? null
+
+    if (opts?.shotId) {
+      const shot = st.snap.shots.find((s) => s.id === opts.shotId)
+      if (shot) set({ selectedProjectId: shot.projectId, selectedShotId: shot.id })
+    }
+
+    if (screen === 'muse' && profileId) {
+      const res = await window.akunMuse.view.openProfile(profileId, { targetUrl: opts?.targetUrl })
+      if (!res.opened && res.deferred) {
+        st.showToast(res.reason ?? 'Halaman Muse ditunda karena RAM terbatas.', 'error')
+        return
+      }
+      set({ screen: 'muse', selectedProfileId: profileId })
       return
     }
-    // HB-01: Saat meninggalkan halaman Muse menuju Dashboard / layar lain, sembunyikan dan evaluasi hibernasi aman!
-    if (get().screen === 'muse' && screen !== 'muse') {
-      await api().view.hideActive().catch(() => undefined)
-    }
-    set((s) => ({
+
+    await window.akunMuse.view.hideActive().catch(() => undefined)
+    set({
       screen,
-      selectedProfileId: opts?.profileId ?? s.selectedProfileId,
-      activityTab: opts?.tab ?? s.activityTab,
-      deferredNotice: null
-    }))
+      selectedProfileId: profileId
+    })
   },
 
-  openProfileInMuse: async (profileId, targetUrl) => {
-    const res = await api().view.openProfile(profileId, targetUrl ? { targetUrl } : undefined)
-    if (res.deferred) {
-      set({ deferredNotice: { profileId, reason: res.reason ?? 'Sumber daya sistem sedang terbatas.' } })
-      get().showToast(res.reason ?? 'Pembukaan halaman tambahan ditunda untuk melindungi pekerjaan.', 'info')
-      return
-    }
-    if (res.opened) {
-      set({ screen: 'muse', selectedProfileId: profileId, deferredNotice: null })
+  setSelectedProject: (projectId) => {
+    const st = get()
+    const firstShot = projectId ? st.snap.shots.find((s) => s.projectId === projectId) : undefined
+    set({ selectedProjectId: projectId, selectedShotId: firstShot?.id ?? null })
+  },
+
+  setSelectedShot: (shotId) => {
+    const st = get()
+    const shot = shotId ? st.snap.shots.find((s) => s.id === shotId) : undefined
+    if (shot) {
+      set({ selectedProjectId: shot.projectId, selectedShotId: shot.id })
+    } else {
+      set({ selectedShotId: null })
     }
   },
 
-  setDashboardFilter: (dashboardFilter) => set({ dashboardFilter }),
-  setSearchQuery: (searchQuery) => set({ searchQuery }),
-  triggerSearchFocus: () => {
-    if (get().screen !== 'dashboard') {
-      void get().navigate('dashboard')
-    }
-    set((s) => ({ searchFocusTick: s.searchFocusTick + 1 }))
+  updateSettings: async (patch) => {
+    const next = await window.akunMuse.workspace.updateSettings(patch)
+    set((st) => ({ snap: { ...st.snap, settings: next } }))
   },
-  setActivityTab: (activityTab) => set({ activityTab }),
+
   setModal: (modal) => set({ modal }),
-  clearDeferredNotice: () => set({ deferredNotice: null }),
+
   showToast: (message, tone = 'info') => {
     if (toastTimer) clearTimeout(toastTimer)
-    const id = ++toastSeq
+    const id = Date.now()
     set({ toast: { id, message, tone } })
     toastTimer = setTimeout(() => {
       if (get().toast?.id === id) set({ toast: null })
-    }, 3600)
+    }, 3800)
   },
+
   setIsDark: (isDark) => set({ isDark }),
 
-  updateSettings: async (patch) => {
-    const next = await api().workspace.updateSettings(patch)
-    set((s) => ({ snap: { ...s.snap, settings: next } }))
-  },
-
-  cycleProfile: (dir) => {
-    const { snap, selectedProfileId, screen } = get()
-    if (snap.profiles.length === 0) return
-    const idx = snap.profiles.findIndex((p) => p.id === selectedProfileId)
-    const nextIdx = idx < 0 ? 0 : (idx + dir + snap.profiles.length) % snap.profiles.length
-    const target = snap.profiles[nextIdx]
-    if (screen === 'muse') void get().openProfileInMuse(target.id)
-    else set({ selectedProfileId: target.id, screen: 'profile-detail' })
+  cycleProfile: (direction) => {
+    const st = get()
+    const list = st.snap.profiles
+    if (list.length === 0) return
+    const idx = st.selectedProfileId ? list.findIndex((p) => p.id === st.selectedProfileId) : -1
+    const nextIdx = idx < 0 ? 0 : (idx + direction + list.length) % list.length
+    void st.navigate('muse', { profileId: list[nextIdx].id })
   }
 }))
+
+export function errorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+  return String(err)
+}

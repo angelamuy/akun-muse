@@ -1,90 +1,53 @@
 import { Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
-import type { ProfileRecord, UiCommand } from '../shared/types'
-import type { SessionManager } from './session-manager'
-import type { ViewManager } from './view-manager'
+import type { ProfileRecord, ProfileRuntimeStatus } from '../shared/types'
 
-export interface ContextMenuDeps {
-  sessions: SessionManager
-  views: ViewManager
-  getWindow: () => BrowserWindow | null
-  emitUiCommand: (cmd: UiCommand) => void
-  onOpenProfile: (profileId: string) => void
-  onLogoutProfile: (profileId: string) => Promise<void>
+export interface ProfileMenuActions {
+  onOpenMuse: () => void
+  onToggleRendering: () => void
+  onSetCooldown: (minutes: number | null) => void
+  onHibernate: () => void
+  onClearCache: () => void
+  onEdit: () => void
+  onLogout: () => void
+  onDelete: () => void
 }
 
-export function showProfileContextMenu(deps: ContextMenuDeps, profile: ProfileRecord): void {
-  const { sessions, views, getWindow, emitUiCommand, onOpenProfile, onLogoutProfile } = deps
-  const win = getWindow()
+export function showProfileContextMenu(
+  win: BrowserWindow | null,
+  profile: ProfileRecord,
+  runtime: ProfileRuntimeStatus,
+  actions: ProfileMenuActions
+): void {
   if (!win || win.isDestroyed()) return
-
-  const id = profile.id
-  const isLive = views.hasView(id)
+  const isLive = runtime.pageState !== 'sleeping'
+  const inCooldown = Boolean(profile.cooldownUntilUtc && profile.cooldownUntilUtc > Date.now())
 
   const template: MenuItemConstructorOptions[] = [
+    { label: `Buka “${profile.alias}” di Layar Muse`, click: actions.onOpenMuse },
     {
-      label: 'Buka Muse',
-      click: () => onOpenProfile(id)
-    },
-    {
-      label: 'Detail & Reset Video',
-      click: () => emitUiCommand({ type: 'navigate', screen: 'profile-detail', profileId: id })
-    },
-    {
-      label: 'Catat Pengamatan Kuota…',
-      click: () => emitUiCommand({ type: 'open-record-observation', profileId: id, quotaType: 'general' })
-    },
-    { type: 'separator' },
-    {
-      label: 'Tidurkan jika aman',
+      label: runtime.isRendering ? 'Hentikan Tanda Sedang Render' : 'Tandai Sedang Render (Tahan Hidup)',
       enabled: isLive,
-      click: () => {
-        const res = views.hibernateIfSafe(id)
-        if (!res.released && res.reasons.length > 0) {
-          emitUiCommand({
-            type: 'toast',
-            message: `Halaman dilindungi: ${res.reasons.join(', ')}`,
-            tone: 'info'
-          })
-        }
-      }
+      click: actions.onToggleRendering
     },
     {
-      label: 'Bersihkan Cache Saja',
-      click: () => {
-        void sessions
-          .clearCacheOnly(id)
-          .then(() =>
-            emitUiCommand({
-              type: 'toast',
-              message: `Cache “${profile.alias}” dibersihkan (tetap login)`,
-              tone: 'success'
-            })
-          )
-          .catch(() =>
-            emitUiCommand({
-              type: 'toast',
-              message: `Gagal membersihkan cache “${profile.alias}”`,
-              tone: 'error'
-            })
-          )
-      }
+      label: 'Cooldown / Limit',
+      submenu: [
+        { label: 'Reset ke Siap', enabled: inCooldown, click: () => actions.onSetCooldown(null) },
+        { type: 'separator' },
+        { label: 'Cooldown 1 jam', click: () => actions.onSetCooldown(60) },
+        { label: 'Cooldown 3 jam', click: () => actions.onSetCooldown(180) },
+        { label: 'Cooldown 6 jam', click: () => actions.onSetCooldown(360) },
+        { label: 'Cooldown 12 jam', click: () => actions.onSetCooldown(720) },
+        { label: 'Cooldown 24 jam', click: () => actions.onSetCooldown(1440) }
+      ]
     },
     { type: 'separator' },
-    {
-      label: 'Edit Profil',
-      click: () => emitUiCommand({ type: 'open-profile-modal', mode: 'edit', profileId: id })
-    },
-    {
-      label: 'Keluar dari akun (Logout)',
-      click: () => {
-        void onLogoutProfile(id).catch(() => undefined)
-      }
-    },
+    { label: 'Tidurkan Halaman', enabled: isLive, click: actions.onHibernate },
+    { label: 'Bersihkan Cache Saja', click: actions.onClearCache },
     { type: 'separator' },
-    {
-      label: 'Hapus Profil',
-      click: () => emitUiCommand({ type: 'open-delete-profile', profileId: id })
-    }
+    { label: 'Edit Akun…', click: actions.onEdit },
+    { label: 'Logout Sesi', click: actions.onLogout },
+    { label: 'Hapus Akun…', click: actions.onDelete }
   ]
 
   Menu.buildFromTemplate(template).popup({ window: win })

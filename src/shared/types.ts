@@ -1,45 +1,25 @@
-import type { ProfileIconName } from './constants'
+import type { AspectRatio, ProfileIconName, ShotDuration } from './constants'
+import type { ReferenceRole, ShotSpec } from './cinema-catalog'
 
 export type Language = 'id' | 'en'
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type PerformanceMode = 'balanced' | 'eco'
-export type AppScreen = 'dashboard' | 'profile-detail' | 'muse' | 'activity' | 'statistics' | 'settings'
-export type DashboardFilter = 'all' | 'ready' | 'video_limit' | 'limit' | 'login_required' | 'working' | 'needs_review'
-
-export type CapabilityKey = 'K1' | 'K2' | 'K3' | 'K4' | 'K5' | 'K6'
-export type CapabilityStatus = 'verified' | 'unavailable' | 'unproven' | 'temporary_outage'
-
-export interface CapabilityRecord {
-  key: CapabilityKey
-  title: string
-  status: CapabilityStatus
-  summary: string
-  evidence: string
-  fallbackBehavior: string
-  checkedAtUtc: number
-}
+export type AppScreen = 'studio' | 'muse' | 'vault' | 'accounts'
 
 export type AuthState = 'unknown' | 'authenticated' | 'login_required'
-export type QuotaType = 'general' | 'video'
-export type QuotaStatus = 'unknown' | 'available' | 'limit'
-export type QuotaSource = 'official' | 'manual_observation' | 'estimate'
-export type SampleQuality =
-  | 'valid'
-  | 'excluded_topup'
-  | 'excluded_plan_change'
-  | 'excluded_correction'
-  | 'excluded_wide_range'
+export type ShotStatus = 'draft' | 'in_muse' | 'rendering' | 'done'
+export type AssetKind = 'output' | 'reference'
+export type MediaKind = 'image' | 'video' | 'audio' | 'other'
+export type DownloadState = 'not_local' | 'downloading' | 'saved_local' | 'interrupted'
 
 export interface AppSettings {
   theme: ThemeMode
   language: Language
   sidebarCompact: boolean
   performanceMode: PerformanceMode
-  notificationsEnabled: boolean
-  autoUpdateCheck: boolean
   baseUrl: string
   customMediaDir: string | null
-  allowOfficialAutoSwitch: boolean
+  assistDockOpen: boolean
 }
 
 export interface ProfileRecord {
@@ -53,156 +33,72 @@ export interface ProfileRecord {
   authState: AuthState
   authCheckedAtUtc: number | null
   sessionEpoch: number
+  cooldownUntilUtc: number | null
+  cooldownNote: string | null
   lastUsedAtUtc: number | null
   createdAtUtc: number
   updatedAtUtc: number
   sourceLegacyId: string | null
 }
 
-export interface QuotaObservation {
+export interface StudioProject {
   id: string
-  profileId: string
-  quotaType: QuotaType
-  status: QuotaStatus
-  remainingPct: number | null
-  usedValue: number | null
-  capacityValue: number | null
-  unit: string | null
-  periodRule: string | null
-  planName: string | null
-  officialResetAtUtc: number | null
-  timeZone: string | null
-  observedAtUtc: number
-  validUntilUtc: number | null
-  source: QuotaSource
-  ruleVersion: number
-  quality: SampleQuality
-  seq: number
-  sessionEpoch: number
-  conflict: boolean
-}
-
-export interface LimitTransition {
-  id: string
-  profileId: string
-  quotaType: QuotaType
-  fromState: QuotaStatus
-  toState: QuotaStatus
-  serviceTimeUtc: number | null
-  observedAtUtc: number
-  uncertaintyStartUtc: number | null
-  uncertaintyEndUtc: number | null
-  planName: string | null
-  periodRule: 'daily' | 'weekly' | string | null
-  timeZone: string | null
-  scheduleGroup: string | null
-  isSharedSchedule: boolean
-  cycleKey: string
-  sampleQuality: SampleQuality
-}
-
-export type JobState =
-  | 'draft'
-  | 'sending'
-  | 'processing'
-  | 'needs_action'
-  | 'uncertain'
-  | 'completed'
-  | 'rejected_or_failed'
-  | 'closed_locally'
-
-export type DownloadState = 'not_local' | 'downloading' | 'saved_local' | 'interrupted'
-
-export interface VideoJob {
-  id: string
-  attemptId: string
-  profileId: string
-  title: string
-  promptSummary: string
-  status: JobState
-  downloadState: DownloadState
-  needsPage: boolean
-  serverIndependent: boolean
-  externalJobRef: string | null
-  resultUrl: string | null
-  mediaId: string | null
-  failureReason: string | null
-  supersedesJobId: string | null
-  duplicateWarning: boolean
+  name: string
+  description: string
+  defaultAspectRatio: AspectRatio
+  defaultDurationSec: ShotDuration
   createdAtUtc: number
   updatedAtUtc: number
 }
 
-export interface AppDraft {
+export interface StudioShot {
   id: string
-  profileId: string
+  projectId: string
+  orderIndex: number
   title: string
-  content: string
-  attachmentMediaIds: string[]
-  sourceContextInfo: string | null
-  version: number
+  status: ShotStatus
+  spec: ShotSpec
+  compiledPrompt: string
+  customPromptOverride: string | null
+  assignedProfileId: string | null
+  outputMediaId: string | null
+  createdAtUtc: number
   updatedAtUtc: number
 }
 
 export interface MediaItem {
   id: string
   profileId: string | null
+  shotId: string | null
+  assetKind: AssetKind
+  mediaKind: MediaKind
   detachedFromAlias: string | null
-  jobId: string | null
   relativePath: string
   originalName: string
   mimeType: string | null
   sizeBytes: number
   sha256: string
   downloadState: DownloadState
+  vaultUrl: string
   existsOnDisk?: boolean
-  refCount?: number
-  createdAtUtc: number
-}
-
-export interface ActivityEvent {
-  id: string
-  profileId: string | null
-  eventType:
-    | 'video_done'
-    | 'video_failed'
-    | 'limit_general'
-    | 'limit_video'
-    | 'quota_recovered'
-    | 'login_required'
-    | 'needs_approval'
-    | 'disk_low'
-    | 'offline'
-    | 'recovery'
-    | 'info'
-  dedupKey: string
-  title: string
-  detail: string
-  actionLabel: string | null
-  actionTarget: { screen: AppScreen; profileId?: string; jobId?: string; tab?: string } | null
-  isOpen: boolean
   createdAtUtc: number
 }
 
 export interface ProfileProtectionState {
   reasons: string[]
   keepAwake: boolean
-  hasDirtyPrompt: boolean
+  isRendering: boolean
   hasActiveLogin: boolean
-  hasActiveUpload: boolean
   hasActiveDownload: boolean
-  hasOpenPreview: boolean
-  hasPendingApproval: boolean
-  hasUncertainSend: boolean
-  hasPageDependentJob: boolean
 }
 
 export type PageLifecycleState = 'sleeping' | 'loading' | 'active' | 'crashed'
 
 export interface ProfileRuntimeStatus {
   pageState: PageLifecycleState
-  checking: boolean
   keepAwake: boolean
+  isRendering: boolean
+  activeShotId: string | null
   currentUrl: string
   canGoBack: boolean
   canGoForward: boolean
@@ -210,65 +106,6 @@ export interface ProfileRuntimeStatus {
 }
 
 export type RuntimeMap = Record<string, ProfileRuntimeStatus>
-
-export interface ResetEstimate {
-  estimatedAtUtc: number
-  sampleCount: number
-  lastObservedAtUtc: number
-  timeZone: string
-  periodRule: string
-}
-
-export type ResetDisplayKind = 'official' | 'official_passed_awaiting' | 'estimate' | 'estimate_passed' | 'unknown'
-
-export interface ResetDisplayInfo {
-  kind: ResetDisplayKind
-  targetUtc: number | null
-  countdownMs: number
-  sampleCount?: number
-  lastObservedAtUtc?: number
-  timeZone?: string | null
-}
-
-export interface QuotaDisplayInfo {
-  status: QuotaStatus
-  remainingPct: number | null
-  usedValue: number | null
-  capacityValue: number | null
-  unit: string | null
-  source: QuotaSource | null
-  observedAtUtc: number | null
-  validUntilUtc: number | null
-  isExpired: boolean
-  isStale: boolean
-  conflict: boolean
-  reset: ResetDisplayInfo
-}
-
-export interface ProfileComputedStatus {
-  profileId: string
-  isReady: boolean
-  isVideoLimit: boolean
-  isLimit: boolean
-  isLoginRequired: boolean
-  isWorking: boolean
-  isChecking: boolean
-  isSleeping: boolean
-  needsReview: boolean
-  needsAction: boolean
-  generalQuota: QuotaDisplayInfo
-  videoQuota: QuotaDisplayInfo
-}
-
-export interface DashboardCounts {
-  total: number
-  ready: number
-  videoLimit: number
-  limit: number
-  loginRequired: number
-  working: number
-  needsReview: number
-}
 
 export type PressureLevel = 'normal' | 'pressured' | 'critical'
 
@@ -329,30 +166,12 @@ export interface MigrationResult {
   importedCount: number
   skippedCount: number
   backupId: string | null
-  report: Array<{ legacyId: string; alias: string; status: 'imported' | 'skipped_duplicate' | 'skipped_conflict' | 'skipped_limit'; note: string }>
-}
-
-export type StatsGranularity = 'daily' | 'weekly' | 'monthly'
-
-export interface StatsQuery {
-  profileId: string | null
-  quotaType: QuotaType
-  granularity: StatsGranularity
-}
-
-export interface StatsRow {
-  periodKey: string
-  periodLabel: string
-  timeZone: string
-  coverageText: string
-  isPartial: boolean
-  usageDisplay: string
-  usagePct: number | null
-  pointsDropped: number | null
-  sourceLabel: string
-  limitCount: number
-  lastRecoveredAtUtc: number | null
-  note: string | null
+  report: Array<{
+    legacyId: string
+    alias: string
+    status: 'imported' | 'skipped_duplicate' | 'skipped_conflict' | 'skipped_limit'
+    note: string
+  }>
 }
 
 export interface ExitRiskItem {
@@ -376,73 +195,9 @@ export interface CreateProfileInput {
 
 export type ProfileUpdatePatch = Partial<Pick<ProfileRecord, 'alias' | 'avatarColor' | 'icon' | 'sortOrder'>>
 
-export interface RecordObservationInput {
-  profileId: string
-  quotaType: QuotaType
-  status: QuotaStatus
-  remainingPct?: number | null
-  usedValue?: number | null
-  capacityValue?: number | null
-  unit?: string | null
-  periodRule?: string | null
-  planName?: string | null
-  officialResetAtUtc?: number | null
-  timeZone?: string | null
-  source: QuotaSource
-  sampleQuality?: SampleQuality
-  isSharedSchedule?: boolean
-  scheduleGroup?: string | null
-  validUntilUtc?: number | null
-  conflict?: boolean
-}
-
-export interface StartJobInput {
-  attemptId: string
-  profileId: string
-  title: string
-  promptSummary: string
-  needsPage: boolean
-  serverIndependent: boolean
-}
-
-export interface SaveDraftInput {
-  id?: string
-  profileId: string
-  title: string
-  content: string
-  attachmentMediaIds: string[]
-  sourceContextInfo?: string | null
-}
-
-export interface ContextContinuationItem {
-  id: string
-  priority: 1 | 2 | 3
-  label: string
-  kind: 'instruction' | 'constraint' | 'recent_turn' | 'media_ref' | 'summary'
-  sizeChars: number
-  required: boolean
-  included: boolean
-  omissionReason?: string
-}
-
-export interface ContextContinuationPreview {
-  sourceProfileId: string
-  targetProfileId: string
-  sourceDraftId: string | null
-  items: ContextContinuationItem[]
-  omittedItems: ContextContinuationItem[]
-  assembledText: string
-  totalChars: number
-  maxChars: number
-}
-
 export interface RecoveryInfo {
   dbCorrupted: boolean
   corruptReason: string | null
-  hadUncleanShutdown: boolean
-  uncertainJobsCount: number
-  interruptedDownloadsCount: number
-  loginRequiredCount: number
   lastVerifiedBackup: BackupRecord | null
 }
 
@@ -453,25 +208,18 @@ export interface StorageInfo {
   backupsDir: string
   logsDir: string
   diskFreeBytes: number | null
-  diskWarnBytes: number
-  diskRecoverBytes: number
 }
 
 export interface WorkspaceSnapshot {
   appVersion: string
-  isPreviewRelease: boolean
   settings: AppSettings
   profiles: ProfileRecord[]
-  observations: QuotaObservation[]
-  transitions: LimitTransition[]
-  jobs: VideoJob[]
-  drafts: AppDraft[]
+  projects: StudioProject[]
+  shots: StudioShot[]
   media: MediaItem[]
-  activities: ActivityEvent[]
   backups: BackupRecord[]
   runtime: RuntimeMap
   metrics: ResourceMetrics
-  capabilities: CapabilityRecord[]
   recovery: RecoveryInfo
   storage: StorageInfo
 }
@@ -479,15 +227,13 @@ export interface WorkspaceSnapshot {
 export type NavigateAction = 'back' | 'forward' | 'reload' | 'hard-reload' | 'home'
 
 export type UiCommand =
-  | { type: 'navigate'; screen: AppScreen; profileId?: string; focusTab?: string; jobId?: string }
+  | { type: 'navigate'; screen: AppScreen; profileId?: string; shotId?: string }
   | { type: 'open-profile-modal'; mode: 'create' }
   | { type: 'open-profile-modal'; mode: 'edit'; profileId: string }
   | { type: 'open-delete-profile'; profileId: string }
-  | { type: 'open-record-observation'; profileId: string; quotaType: QuotaType }
   | { type: 'open-exit-confirm'; risks: ExitRiskItem[] }
   | { type: 'open-reload-confirm'; profileId: string; action: NavigateAction; reasons: string[] }
   | { type: 'toast'; message: string; tone: 'info' | 'success' | 'error' }
-  | { type: 'shortcut-search' }
   | { type: 'shortcut-cycle-profile'; direction: 1 | -1 }
   | { type: 'page-deferred'; profileId: string; reason: string }
 
@@ -497,64 +243,56 @@ export interface OpenProfileResult {
   reason?: string
 }
 
-export interface DiagnosticPreview {
-  lines: string[]
-  fileCount: number
-  path: string
+export interface ResolvedRefInput {
+  mediaId: string
+  fileName: string
+  kind: 'image' | 'video' | 'audio'
+  role: ReferenceRole
 }
 
-/** Kontrak API aman untuk Renderer melalui contextBridge (`window.akunMuse`). */
 export interface AkunMuseAPI {
   workspace: {
     getSnapshot: () => Promise<WorkspaceSnapshot>
     updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>
-    getStats: (query: StatsQuery) => Promise<StatsRow[]>
+    pickMediaFolder: () => Promise<string | null>
     openFolder: (kind: 'data' | 'media' | 'backups' | 'logs' | 'file', targetPath?: string) => Promise<void>
-    checkForUpdates: () => Promise<{ available: boolean; currentVersion: string; message: string }>
-    refreshRecovery: () => Promise<RecoveryInfo>
+    revealFile: (mediaId: string) => Promise<void>
+    copyText: (text: string) => Promise<void>
   }
   profiles: {
     create: (input: CreateProfileInput) => Promise<ProfileRecord>
     update: (id: string, patch: ProfileUpdatePatch) => Promise<ProfileRecord>
-    logout: (id: string) => Promise<void>
     setAuthState: (id: string, state: AuthState) => Promise<void>
-    delete: (id: string, opts: { deleteMedia: boolean; deleteHistory: boolean }) => Promise<{ ok: boolean; blockedReasons?: string[] }>
+    setCooldown: (id: string, cooldownUntilUtc: number | null, note?: string | null) => Promise<ProfileRecord>
+    logout: (id: string) => Promise<void>
+    delete: (id: string, opts: { deleteMedia: boolean }) => Promise<{ ok: boolean; blockedReasons?: string[] }>
     clearCacheOnly: (id: string) => Promise<void>
     showContextMenu: (id: string) => Promise<void>
   }
-  quota: {
-    recordObservation: (input: RecordObservationInput) => Promise<QuotaObservation>
-    getProfileObservations: (profileId: string) => Promise<{ observations: QuotaObservation[]; transitions: LimitTransition[] }>
-  }
-  jobs: {
-    startManaged: (input: StartJobInput) => Promise<{ ok: boolean; job?: VideoJob; blockedBy?: VideoJob; reason?: string }>
-    updateStatus: (jobId: string, patch: { status: JobState; externalJobRef?: string | null; resultUrl?: string | null; failureReason?: string | null; serverIndependent?: boolean; needsPage?: boolean }) => Promise<VideoJob>
-    closeAmbiguousAndPrepareNew: (jobId: string) => Promise<VideoJob>
-    markDownloadState: (jobId: string, downloadState: DownloadState, mediaId?: string | null) => Promise<VideoJob>
-  }
-  drafts: {
-    save: (input: SaveDraftInput) => Promise<AppDraft>
-    delete: (id: string) => Promise<void>
-    previewContext: (input: { sourceProfileId: string; targetProfileId: string; sourceDraftId: string | null; maxChars: number; extraText: string; requiredMediaIds: string[]; optionalMediaIds: string[] }) => Promise<ContextContinuationPreview>
+  studio: {
+    createProject: (input: { name: string; description?: string; defaultAspectRatio?: AspectRatio; defaultDurationSec?: ShotDuration }) => Promise<StudioProject>
+    updateProject: (id: string, patch: Partial<Pick<StudioProject, 'name' | 'description' | 'defaultAspectRatio' | 'defaultDurationSec'>>) => Promise<StudioProject>
+    deleteProject: (id: string) => Promise<void>
+    createShot: (input: { projectId: string; title: string; spec?: ShotSpec }) => Promise<StudioShot>
+    updateShot: (
+      id: string,
+      patch: Partial<Pick<StudioShot, 'title' | 'status' | 'spec' | 'customPromptOverride' | 'assignedProfileId' | 'outputMediaId'>>
+    ) => Promise<StudioShot>
+    duplicateShot: (id: string) => Promise<StudioShot>
+    reorderShot: (shotId: string, direction: 'up' | 'down') => Promise<void>
+    deleteShot: (id: string) => Promise<void>
+    launchShotInMuse: (input: { shotId: string; profileId?: string | null }) => Promise<{ ok: boolean; profileId?: string; reason?: string }>
   }
   media: {
-    importFiles: (profileId: string | null) => Promise<{ imported: MediaItem[]; skipped: Array<{ name: string; reason: string }> }>
-    relink: (mediaId: string) => Promise<MediaItem | null>
+    importReferences: (profileId?: string | null) => Promise<{ imported: MediaItem[]; skipped: Array<{ name: string; reason: string }> }>
+    linkToShot: (mediaId: string, shotId: string, asRole: 'output' | ReferenceRole) => Promise<void>
     delete: (mediaId: string) => Promise<void>
     copyPath: (mediaId: string) => Promise<string>
   }
-  activities: {
-    markResolved: (id: string) => Promise<void>
-    clearClosed: () => Promise<void>
-  }
   backup: {
     createManual: (opts: { includeMediaIds: string[]; passphrase?: string; label?: string }) => Promise<BackupRecord>
-    restore: (backupId: string, opts: { passphrase?: string; profiles?: boolean; stats?: boolean; drafts?: boolean; settings?: boolean }) => Promise<{ ok: boolean; message: string }>
+    restore: (backupId: string, opts: { passphrase?: string; profiles?: boolean; studio?: boolean; settings?: boolean }) => Promise<{ ok: boolean; message: string }>
     exportEncryptedDialog: (opts: { includeMediaIds: string[]; passphrase: string }) => Promise<{ ok: boolean; filePath?: string; message: string }>
-  }
-  diagnostics: {
-    previewLogs: () => Promise<DiagnosticPreview>
-    exportLogs: () => Promise<{ ok: boolean; filePath?: string }>
   }
   view: {
     openProfile: (profileId: string, opts?: { targetUrl?: string }) => Promise<OpenProfileResult>
@@ -564,8 +302,9 @@ export interface AkunMuseAPI {
     navigate: (action: NavigateAction, force?: boolean) => Promise<{ ok: boolean; needsConfirm?: boolean; reasons?: string[] }>
     setZoom: (zoomFactor: number) => Promise<void>
     setKeepAwake: (profileId: string, enabled: boolean) => Promise<void>
-    setDirtyPrompt: (profileId: string, dirty: boolean) => Promise<void>
-    hibernateIfSafe: (profileId: string) => Promise<{ released: boolean; reasons: string[] }>
+    setRendering: (profileId: string, enabled: boolean, shotId?: string | null) => Promise<void>
+    setActiveShot: (profileId: string, shotId: string | null) => Promise<void>
+    hibernateAllIdle: () => Promise<number>
   }
   window: {
     confirmExit: (action: 'cancel' | 'minimize' | 'quit') => Promise<void>
@@ -581,37 +320,34 @@ export interface AkunMuseAPI {
 export const IPC = {
   workspaceGetSnapshot: 'workspace:get-snapshot',
   workspaceUpdateSettings: 'workspace:update-settings',
-  workspaceGetStats: 'workspace:get-stats',
+  workspacePickMediaFolder: 'workspace:pick-media-folder',
   workspaceOpenFolder: 'workspace:open-folder',
-  workspaceCheckUpdates: 'workspace:check-updates',
-  workspaceRefreshRecovery: 'workspace:refresh-recovery',
+  workspaceRevealFile: 'workspace:reveal-file',
+  workspaceCopyText: 'workspace:copy-text',
   profilesCreate: 'profiles:create',
   profilesUpdate: 'profiles:update',
-  profilesLogout: 'profiles:logout',
   profilesSetAuthState: 'profiles:set-auth-state',
+  profilesSetCooldown: 'profiles:set-cooldown',
+  profilesLogout: 'profiles:logout',
   profilesDelete: 'profiles:delete',
   profilesClearCacheOnly: 'profiles:clear-cache-only',
   profilesShowContextMenu: 'profiles:show-context-menu',
-  quotaRecord: 'quota:record',
-  quotaGetProfile: 'quota:get-profile',
-  jobsStartManaged: 'jobs:start-managed',
-  jobsUpdateStatus: 'jobs:update-status',
-  jobsCloseAmbiguous: 'jobs:close-ambiguous',
-  jobsMarkDownload: 'jobs:mark-download',
-  draftsSave: 'drafts:save',
-  draftsDelete: 'drafts:delete',
-  draftsPreviewContext: 'drafts:preview-context',
-  mediaImportFiles: 'media:import-files',
-  mediaRelink: 'media:relink',
+  studioCreateProject: 'studio:create-project',
+  studioUpdateProject: 'studio:update-project',
+  studioDeleteProject: 'studio:delete-project',
+  studioCreateShot: 'studio:create-shot',
+  studioUpdateShot: 'studio:update-shot',
+  studioDuplicateShot: 'studio:duplicate-shot',
+  studioReorderShot: 'studio:reorder-shot',
+  studioDeleteShot: 'studio:delete-shot',
+  studioLaunchShot: 'studio:launch-shot',
+  mediaImportReferences: 'media:import-references',
+  mediaLinkToShot: 'media:link-to-shot',
   mediaDelete: 'media:delete',
   mediaCopyPath: 'media:copy-path',
-  activitiesResolve: 'activities:resolve',
-  activitiesClearClosed: 'activities:clear-closed',
   backupCreateManual: 'backup:create-manual',
   backupRestore: 'backup:restore',
   backupExportEncrypted: 'backup:export-encrypted',
-  diagnosticsPreview: 'diagnostics:preview',
-  diagnosticsExport: 'diagnostics:export',
   viewOpenProfile: 'view:open-profile',
   viewHideActive: 'view:hide-active',
   viewSyncBounds: 'view:sync-bounds',
@@ -619,8 +355,9 @@ export const IPC = {
   viewNavigate: 'view:navigate',
   viewSetZoom: 'view:set-zoom',
   viewSetKeepAwake: 'view:set-keep-awake',
-  viewSetDirtyPrompt: 'view:set-dirty-prompt',
-  viewHibernateIfSafe: 'view:hibernate-if-safe',
+  viewSetRendering: 'view:set-rendering',
+  viewSetActiveShot: 'view:set-active-shot',
+  viewHibernateAllIdle: 'view:hibernate-all-idle',
   windowConfirmExit: 'window:confirm-exit',
   eventSnapshotChanged: 'event:snapshot-changed',
   eventRuntimeUpdate: 'event:runtime-update',

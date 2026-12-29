@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { DISK_WARN_BYTES } from '../../shared/constants'
-import type { MediaItem } from '../../shared/types'
+import { MIN_FREE_DISK_BYTES } from '../../shared/constants'
+import type { AssetKind, MediaItem, MediaKind } from '../../shared/types'
 import type { AppDatabase } from '../db/database'
 
 async function hashFileSha256(filePath: string): Promise<string> {
@@ -15,8 +15,36 @@ function sanitizeFileName(name: string): string {
   return name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'file'
 }
 
+export function classifyMediaKind(fileNameOrMime: string): MediaKind {
+  const s = fileNameOrMime.toLowerCase()
+  if (s.startsWith('video/') || /\.(mp4|webm|mov|mkv|m4v)$/.test(s)) return 'video'
+  if (s.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif)$/.test(s)) return 'image'
+  if (s.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|flac|aac)$/.test(s)) return 'audio'
+  return 'other'
+}
+
+function guessMime(fileName: string): string | null {
+  const ext = path.extname(fileName).toLowerCase()
+  const map: Record<string, string> = {
+    '.mp4': 'video/mp4',
+    '.webm': 'video/webm',
+    '.mov': 'video/quicktime',
+    '.m4v': 'video/mp4',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.mp3': 'audio/mpeg',
+    '.wav': 'audio/wav',
+    '.m4a': 'audio/mp4',
+    '.ogg': 'audio/ogg'
+  }
+  return map[ext] ?? null
+}
+
 export class MediaManager {
-  private readonly mediaDir: string
+  private mediaDir: string
   private readonly db: AppDatabase
 
   constructor(db: AppDatabase, mediaDir: string) {
@@ -26,6 +54,10 @@ export class MediaManager {
 
   getMediaRoot(): string {
     return this.mediaDir
+  }
+
+  setMediaRoot(newDir: string): void {
+    this.mediaDir = newDir
   }
 
   resolveFullPath(relativePath: string): string {
@@ -50,136 +82,120 @@ export class MediaManager {
     }
   }
 
-  /**
-   * MD-01 & MD-02: Pastikan tidak menimpa file yang sudah ada pada benturan nama.
-   */
   async pickCollisionFreePath(targetDir: string, baseFileName: string): Promise<string> {
     const clean = sanitizeFileName(baseFileName)
     const ext = path.extname(clean)
     const stem = clean.slice(0, clean.length - ext.length)
     let candidate = path.join(targetDir, clean)
-    let i = 2
+    let counter = 2
     while (existsSync(candidate)) {
-      candidate = path.join(targetDir, `${stem} (${i})${ext}`)
-      i++
+      candidate = path.join(targetDir, `${stem} (${counter})${ext}`)
+      counter++
     }
     return candidate
   }
 
-  /**
-   * MD-01 & MD-02: Impor berkas lokal ke koleksi profil secara atomik.
-   * - Tolak salinan otomatis baru jika ruang kosong saat ini atau proyeksi < 15 GB.
-   * - Cek deduplikasi SHA-256 per profil (tidak mengandalkan nama berkas).
-   * - Tidak menghapus berkas sumber luar.
-   */
-  async importLocalFile(
-    sourcePath: string,
-    profileId: string | null,
-    opts?: { jobId?: string | null; bypassDiskGuard?: boolean; freeSpaceOverrideBytes?: number | null }
-  ): Promise<{ item: MediaItem; reused: boolean }> {
-    const stat = await fs.stat(sourcePath)
-    const freeBytes =
-      opts?.freeSpaceOverrideBytes !== undefined ? opts.freeSpaceOverrideBytes : await this.getFreeSpaceBytes()
-    if (!opts?.bypassDiskGuard && freeBytes !== null && freeBytes - stat.size < DISK_WARN_BYTES) {
-      throw new Error('Ruang kosong volume data di bawah 15 GB. Penyalinan otomatis ditunda untuk melindungi penyimpanan.')
+  private async ensureSpace(expectedSize: number): Promise<{ ok: boolean; reason?: string }> {
+    const free = await this.getFreeSpaceBytes()
+    if (free !== null && free - Math.max(0, expectedSize) < MIN_FREE_DISK_BYTES) {
+      return {
+        ok: false,
+        reason: `Ruang disk tidak cukup (${Math.round(free / (1024 * 1024))} MB bebas, minimal 256 MB).`
+      }
     }
+    return { ok: true }
+  }
+
+  async importFileAtomic(
+    sourcePath: string,
+    opts: {
+      profileId?: string | null
+      shotId?: string | null
+      assetKind: AssetKind
+      displayName?: string
+    }
+  ): Promise<{ ok: boolean; item?: MediaItem; deduplicated?: boolean; reason?: string }> {
+    if (!existsSync(sourcePath)) {
+      return { ok: false, reason: 'File sumber tidak ditemukan.' }
+    }
+    const stat = await fs.stat(sourcePath)
+    if (!stat.isFile()) {
+      return { ok: false, reason: 'Path bukan berkas reguler.' }
+    }
+
+    const space = await this.ensureSpace(stat.size)
+    if (!space.ok) return { ok: false, reason: space.reason }
 
     const sha256 = await hashFileSha256(sourcePath)
-    const existing = this.db.findMediaByHashInProfile(profileId, sha256)
-    if (existing && existsSync(this.resolveFullPath(existing.relativePath))) {
-      return { item: { ...existing, existsOnDisk: true }, reused: true }
+    const dup = this.db.findMediaByHash(sha256)
+    if (dup && existsSync(this.resolveFullPath(dup.relativePath))) {
+      return { ok: true, item: { ...dup, existsOnDisk: true }, deduplicated: true }
     }
 
-    const subFolder = profileId ?? 'detached'
-    const targetDir = path.join(this.mediaDir, subFolder)
+    const folder = opts.assetKind === 'reference' ? 'references' : 'outputs'
+    const targetDir = path.join(this.mediaDir, folder)
     await fs.mkdir(targetDir, { recursive: true })
-    const originalName = path.basename(sourcePath)
-    const finalPath = await this.pickCollisionFreePath(targetDir, originalName)
-    const tmpPath = `${finalPath}.part-${randomUUID().slice(0, 6)}`
+    const origName = opts.displayName || path.basename(sourcePath)
+    const destPath = await this.pickCollisionFreePath(targetDir, origName)
+    const tmpPath = `${destPath}.tmp-${randomUUID().slice(0, 8)}`
 
-    await fs.copyFile(sourcePath, tmpPath)
-    const copiedStat = await fs.stat(tmpPath)
-    if (copiedStat.size !== stat.size) {
+    try {
+      await fs.copyFile(sourcePath, tmpPath)
+      await fs.rename(tmpPath, destPath)
+    } catch (err) {
       await fs.rm(tmpPath, { force: true }).catch(() => undefined)
-      throw new Error('Verifikasi ukuran berkas gagal setelah menyalin')
+      return { ok: false, reason: err instanceof Error ? err.message : 'Gagal menyalin file' }
     }
-    await fs.rename(tmpPath, finalPath)
 
-    const relativePath = path.relative(this.mediaDir, finalPath)
+    const relativePath = path.relative(this.mediaDir, destPath)
+    const mimeType = guessMime(origName)
     const item = this.db.insertMedia({
-      id: randomUUID(),
-      profileId,
+      profileId: opts.profileId ?? null,
+      shotId: opts.shotId ?? null,
+      assetKind: opts.assetKind,
+      mediaKind: classifyMediaKind(mimeType || origName),
       detachedFromAlias: null,
-      jobId: opts?.jobId ?? null,
       relativePath,
-      originalName,
-      mimeType: null,
-      sizeBytes: copiedStat.size,
-      sha256,
-      downloadState: 'saved_local',
-      createdAtUtc: Date.now()
-    })
-    return { item: { ...item, existsOnDisk: true }, reused: false }
-  }
-
-  /**
-   * Finalisasi file unduhan parsial (.part) secara atomik tanpa menimpa hasil lama.
-   */
-  async finalizeDownloadedFile(
-    tempFilePath: string,
-    finalBaseName: string,
-    profileId: string,
-    expectedSize: number,
-    jobId?: string | null
-  ): Promise<MediaItem> {
-    const stat = await fs.stat(tempFilePath)
-    if (expectedSize > 0 && stat.size !== expectedSize) {
-      throw new Error('Unduhan belum lengkap (ukuran tidak cocok)')
-    }
-    const sha256 = await hashFileSha256(tempFilePath)
-    const existing = this.db.findMediaByHashInProfile(profileId, sha256)
-    if (existing && existsSync(this.resolveFullPath(existing.relativePath))) {
-      await fs.rm(tempFilePath, { force: true }).catch(() => undefined)
-      return { ...existing, existsOnDisk: true }
-    }
-
-    const targetDir = path.join(this.mediaDir, profileId)
-    await fs.mkdir(targetDir, { recursive: true })
-    const finalPath = await this.pickCollisionFreePath(targetDir, finalBaseName)
-    await fs.rename(tempFilePath, finalPath)
-    const relativePath = path.relative(this.mediaDir, finalPath)
-    const item = this.db.insertMedia({
-      id: randomUUID(),
-      profileId,
-      detachedFromAlias: null,
-      jobId: jobId ?? null,
-      relativePath,
-      originalName: sanitizeFileName(finalBaseName),
-      mimeType: null,
+      originalName: origName,
+      mimeType,
       sizeBytes: stat.size,
       sha256,
-      downloadState: 'saved_local',
-      createdAtUtc: Date.now()
+      downloadState: 'saved_local'
     })
-    return { ...item, existsOnDisk: true }
+    return { ok: true, item: { ...item, existsOnDisk: true }, deduplicated: false }
   }
 
-  async relinkMedia(mediaId: string, newFullPath: string): Promise<MediaItem | null> {
-    const stat = await fs.stat(newFullPath)
-    const relativePath = newFullPath.startsWith(this.mediaDir)
-      ? path.relative(this.mediaDir, newFullPath)
-      : newFullPath
-    this.db.updateMediaPath(mediaId, relativePath, stat.size)
-    return this.listWithDiskStatus().find((m) => m.id === mediaId) ?? null
+  async finalizeDownloadedFile(
+    tempPath: string,
+    originalFileName: string,
+    profileId: string,
+    shotId: string | null = null,
+    expectedSize = 0
+  ): Promise<{ ok: boolean; item?: MediaItem; reason?: string }> {
+    if (!existsSync(tempPath)) return { ok: false, reason: 'File sementara unduhan tidak ditemukan.' }
+    const space = await this.ensureSpace(expectedSize)
+    if (!space.ok) {
+      await fs.rm(tempPath, { force: true }).catch(() => undefined)
+      return { ok: false, reason: space.reason }
+    }
+
+    const res = await this.importFileAtomic(tempPath, {
+      profileId,
+      shotId,
+      assetKind: 'output',
+      displayName: originalFileName
+    })
+    await fs.rm(tempPath, { force: true }).catch(() => undefined)
+    return res
   }
 
-  async deleteMedia(mediaId: string): Promise<void> {
-    const rec = this.db.deleteMediaRecord(mediaId)
-    if (!rec) return
-    const full = this.resolveFullPath(rec.relativePath)
-    // Hanya hapus berkas di dalam koleksi lokal aplikasi (jangan hapus sumber luar)
-    if (full.startsWith(this.mediaDir)) {
+  async deleteMedia(mediaId: string): Promise<boolean> {
+    const removed = this.db.deleteMediaRecord(mediaId)
+    if (!removed) return false
+    const full = this.resolveFullPath(removed.relativePath)
+    if (existsSync(full)) {
       await fs.rm(full, { force: true }).catch(() => undefined)
     }
+    return true
   }
 }

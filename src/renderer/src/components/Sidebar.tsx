@@ -1,15 +1,18 @@
 import {
-  Activity,
-  BarChart3,
-  LayoutDashboard,
+  Clapperboard,
+  Film,
+  Images,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
-  Settings
+  Sun,
+  Users,
+  Zap
 } from 'lucide-react'
-import { MAX_PROFILES } from '../../../shared/constants'
+import { formatRemainingMs, MAX_PROFILES, SIDEBAR_COMPACT_WIDTH, SIDEBAR_WIDTH } from '../../../shared/constants'
+import { computeAccountAvailability } from '../../../shared/cinema-compiler'
 import { t } from '../../../shared/i18n'
-import { computeDashboardCounts, computeProfileStatus } from '../../../shared/quota-engine'
 import { useAppStore } from '../store/useAppStore'
 import { BrandMark } from './BrandMark'
 import { ProfileAvatar } from './ProfileIcon'
@@ -18,76 +21,60 @@ export function Sidebar(): React.JSX.Element {
   const snap = useAppStore((s) => s.snap)
   const screen = useAppStore((s) => s.screen)
   const selectedProfileId = useAppStore((s) => s.selectedProfileId)
+  const isDark = useAppStore((s) => s.isDark)
   const navigate = useAppStore((s) => s.navigate)
   const setModal = useAppStore((s) => s.setModal)
   const updateSettings = useAppStore((s) => s.updateSettings)
+  const showToast = useAppStore((s) => s.showToast)
 
   const lang = snap.settings.language
   const compact = snap.settings.sidebarCompact
-  const nowUtc = Date.now()
-  const statuses = snap.profiles.map((p) =>
-    computeProfileStatus(p, snap.observations, snap.jobs, snap.runtime[p.id], snap.transitions, {
-      nowUtc,
-      online: snap.metrics.online
-    })
-  )
-  const counts = computeDashboardCounts(statuses)
-  const openActivities = snap.activities.filter((a) => a.isOpen).length
   const atLimit = snap.profiles.length >= MAX_PROFILES
+  const nowUtc = Date.now()
 
   const navItems = [
-    {
-      id: 'dashboard' as const,
-      label: t(lang, 'navDashboard'),
-      icon: LayoutDashboard,
-      badge: counts.loginRequired > 0 ? counts.loginRequired : undefined,
-      badgeTone: 'danger' as const
-    },
-    {
-      id: 'activity' as const,
-      label: t(lang, 'navActivity'),
-      icon: Activity,
-      badge: openActivities > 0 ? openActivities : undefined,
-      badgeTone: 'accent' as const
-    },
-    {
-      id: 'statistics' as const,
-      label: t(lang, 'navStats'),
-      icon: BarChart3
-    },
-    {
-      id: 'settings' as const,
-      label: t(lang, 'navSettings'),
-      icon: Settings
-    }
+    { id: 'studio' as const, label: t(lang, 'navStudio'), icon: Clapperboard },
+    { id: 'muse' as const, label: t(lang, 'navMuse'), icon: Film },
+    { id: 'vault' as const, label: t(lang, 'navVault'), icon: Images, count: snap.media.length || undefined },
+    { id: 'accounts' as const, label: t(lang, 'navAccounts'), icon: Users, count: snap.profiles.length || undefined }
   ]
+
+  const hibernateIdle = async (): Promise<void> => {
+    const count = await window.akunMuse.view.hibernateAllIdle()
+    showToast(
+      count > 0 ? `${count} halaman idle ditidurkan.` : 'Tidak ada halaman idle yang bisa ditidurkan.',
+      'info'
+    )
+  }
 
   return (
     <aside
       aria-label="Navigasi utama"
       className="flex h-full shrink-0 flex-col border-r"
-      style={{ background: 'var(--sidebar)', borderColor: 'var(--border)', width: compact ? 64 : 236 }}
+      style={{
+        background: 'var(--sidebar)',
+        borderColor: 'var(--border)',
+        width: compact ? SIDEBAR_COMPACT_WIDTH : SIDEBAR_WIDTH
+      }}
     >
-      {/* Header Brand */}
+      {/* Brand header */}
       <div className={`flex h-12 shrink-0 items-center ${compact ? 'justify-center px-2' : 'justify-between px-3'}`}>
         {!compact && (
           <div className="flex min-w-0 items-center gap-2">
             <BrandMark size={26} />
             <div className="min-w-0">
-              <div className="truncate text-[13.5px] font-semibold leading-tight" style={{ color: 'var(--text)' }}>
-                {t(lang, 'appName')}
-              </div>
-              <div className="text-[9.5px] font-semibold" style={{ color: 'var(--warn)' }}>
-                {t(lang, 'previewBadge')}
+              <div className="truncate text-[13.5px] font-bold leading-tight">{t(lang, 'appName')}</div>
+              <div className="text-[10px] font-semibold tracking-wide" style={{ color: 'var(--accent)' }}>
+                {t(lang, 'studioTag')} · v3.0
               </div>
             </div>
           </div>
         )}
         <button
           type="button"
+          onClick={() => void updateSettings({ sidebarCompact: !compact })}
           aria-label={compact ? 'Bentangkan sidebar' : 'Lipat sidebar'}
           title={compact ? 'Bentangkan sidebar' : 'Lipat sidebar'}
-          onClick={() => void updateSettings({ sidebarCompact: !compact })}
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full hover:bg-[var(--card-hover)]"
           style={{ color: 'var(--text-muted)' }}
         >
@@ -95,13 +82,12 @@ export function Sidebar(): React.JSX.Element {
         </button>
       </div>
 
-      {/* Primary CTA: Tambah Akun (AK-01) */}
-      <div className={compact ? 'flex justify-center px-2 pb-2' : 'px-3 pb-2'}>
+      {/* Add Account CTA */}
+      <div className={compact ? 'flex justify-center px-2 pb-2.5' : 'px-3 pb-2.5'}>
         <button
           type="button"
           disabled={atLimit}
           title={atLimit ? t(lang, 'maxProfilesReached') : `${t(lang, 'addAccount')} (Ctrl+N)`}
-          aria-label={t(lang, 'addAccount')}
           onClick={() => setModal({ type: 'profile', mode: 'create' })}
           className={`btn-primary flex items-center justify-center rounded-full font-semibold ${
             compact ? 'h-9 w-9' : 'h-8.5 w-full gap-1.5 px-3 text-[12.5px]'
@@ -112,123 +98,175 @@ export function Sidebar(): React.JSX.Element {
         </button>
       </div>
 
-      {/* Menu Utama */}
-      <nav className={`flex flex-col gap-0.5 ${compact ? 'px-2' : 'px-2.5'}`} aria-label="Menu layar">
-        {navItems.map(({ id, label, icon: Icon, badge, badgeTone }) => {
-          const active = screen === id || (id === 'dashboard' && screen === 'profile-detail')
+      {/* Main Nav (4 Focused Screens) */}
+      <nav className={`flex flex-col gap-0.5 ${compact ? 'px-2' : 'px-2.5'}`}>
+        {navItems.map(({ id, label, icon: Icon, count }) => {
+          const active = screen === id
           return (
             <button
               key={id}
               type="button"
               title={label}
-              aria-current={active ? 'page' : undefined}
               onClick={() => void navigate(id)}
               className={`flex h-9 items-center rounded-xl text-[12.5px] font-medium ${
-                active ? 'nav-item-active font-semibold' : 'nav-item'
-              } ${compact ? 'justify-center px-0' : 'gap-2.5 px-2.5'}`}
+                compact ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+              } ${active ? 'font-semibold' : 'hover:bg-[var(--card-hover)]'}`}
+              style={
+                active
+                  ? { background: 'var(--card-active)', color: 'var(--accent)' }
+                  : { color: 'var(--text-muted)' }
+              }
             >
-              <Icon size={16} className="shrink-0" />
-              {!compact && <span className="truncate">{label}</span>}
-              {!compact && badge !== undefined && (
-                <span
-                  className="ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums leading-none"
-                  style={
-                    badgeTone === 'danger'
-                      ? { background: 'var(--danger-soft)', color: 'var(--danger)' }
-                      : { background: 'var(--accent-soft)', color: 'var(--accent)' }
-                  }
-                >
-                  {badge}
-                </span>
+              <Icon size={16} strokeWidth={active ? 2.2 : 1.8} className="shrink-0" />
+              {!compact && (
+                <>
+                  <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+                  {count !== undefined && (
+                    <span
+                      className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums"
+                      style={{ background: 'var(--surface-subtle)', color: 'var(--text-muted)' }}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </>
               )}
             </button>
           )
         })}
       </nav>
 
-      {/* Daftar Profil Cepat (0–20) */}
-      <div className="mt-3 flex min-h-0 flex-1 flex-col border-t pt-2" style={{ borderColor: 'var(--border)' }}>
+      {/* Account Switcher */}
+      <div className="mt-3 flex min-h-0 flex-1 flex-col border-t pt-2.5" style={{ borderColor: 'var(--border)' }}>
         {!compact && (
-          <div className="flex items-center justify-between px-3 pb-1.5 text-[10.5px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
-            <span>Profil</span>
-            <span className="tabular-nums">
-              {snap.profiles.length}/{MAX_PROFILES}
-            </span>
+          <div className="mb-1.5 flex items-center justify-between px-3 text-[10px] font-bold tracking-wider uppercase" style={{ color: 'var(--text-muted)' }}>
+            <span>Akun Muse</span>
+            <span className="tabular-nums">{snap.profiles.length}/{MAX_PROFILES}</span>
           </div>
         )}
-        <div className={`flex-1 overflow-y-auto pb-2 ${compact ? 'px-2' : 'px-2'}`}>
+        <div className={`min-h-0 flex-1 space-y-1 overflow-y-auto ${compact ? 'px-2' : 'px-2'}`}>
           {snap.profiles.map((p) => {
-            const st = statuses.find((x) => x.profileId === p.id)!
-            const isSelected = (screen === 'muse' || screen === 'profile-detail') && selectedProfileId === p.id
-            const dotColor = st.isLoginRequired
-              ? 'var(--danger)'
-              : st.isWorking
-                ? 'var(--accent)'
-                : st.isLimit
+            const rt = snap.runtime[p.id]
+            const avail = computeAccountAvailability(p, rt, nowUtc)
+            const active = screen === 'muse' && selectedProfileId === p.id
+            const dotColor =
+              avail.state === 'login_required'
+                ? 'var(--danger)'
+                : avail.state === 'cooldown'
                   ? 'var(--warn)'
-                  : st.isReady
-                    ? 'var(--online)'
-                    : 'var(--sleep)'
+                  : avail.state === 'rendering'
+                    ? 'var(--accent)'
+                    : 'var(--online)'
+            const stateLabel =
+              avail.state === 'login_required'
+                ? t(lang, 'loginRequired')
+                : avail.state === 'cooldown'
+                  ? formatRemainingMs(avail.cooldownRemainingMs)
+                  : avail.state === 'rendering'
+                    ? t(lang, 'rendering')
+                    : t(lang, 'ready')
+
             return (
               <button
                 key={p.id}
                 type="button"
-                title={p.alias}
+                title={`${p.alias} · ${stateLabel}`}
                 onClick={() => void navigate('muse', { profileId: p.id })}
                 onContextMenu={(e) => {
                   e.preventDefault()
                   void window.akunMuse.profiles.showContextMenu(p.id)
                 }}
-                className={`mb-0.5 flex w-full items-center rounded-xl text-left ${
-                  isSelected ? 'nav-item-active font-semibold' : 'nav-item'
-                } ${compact ? 'justify-center py-1.5' : 'gap-2 px-2 py-1.5'}`}
+                className={`flex w-full items-center rounded-xl border text-left ${
+                  compact ? 'h-10 justify-center px-0' : 'gap-2.5 px-2 py-1.5'
+                } ${active ? '' : 'hover:bg-[var(--card-hover)]'}`}
+                style={{
+                  background: active ? 'var(--card-active)' : 'transparent',
+                  borderColor: active ? 'var(--card-active-border)' : 'transparent'
+                }}
               >
-                <span className="relative shrink-0">
-                  <ProfileAvatar alias={p.alias} color={p.avatarColor} icon={p.icon} size={24} />
+                <div className="relative shrink-0">
+                  <ProfileAvatar alias={p.alias} color={p.avatarColor} icon={p.icon} size={28} />
                   <span
-                    className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full"
-                    style={{ background: dotColor, border: '1.5px solid var(--sidebar)' }}
+                    className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 ${
+                      avail.state === 'rendering' ? 'animate-pulse-dot' : ''
+                    }`}
+                    style={{ background: dotColor, borderColor: 'var(--sidebar)' }}
                   />
-                </span>
-                {!compact && <span className="min-w-0 flex-1 truncate text-[12px]">{p.alias}</span>}
+                </div>
+                {!compact && (
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[12px] font-semibold leading-tight" style={{ color: 'var(--text)' }}>
+                      {p.alias}
+                    </div>
+                    <div className="truncate text-[10px] font-medium leading-tight" style={{ color: dotColor }}>
+                      {stateLabel}
+                      {avail.isLive ? ' · Aktif' : ''}
+                    </div>
+                  </div>
+                )}
               </button>
             )
           })}
+          {!compact && snap.profiles.length === 0 && (
+            <div className="rounded-xl border border-dashed px-3 py-4 text-center text-[11px]" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+              Belum ada akun Muse. Klik <strong>Tambah Akun</strong>.
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Footer status beban ringan */}
-      <div
-        className="shrink-0 border-t px-3 py-2 text-[10.5px] tabular-nums"
-        style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
-      >
-        {compact ? (
-          <div className="text-center font-semibold" title={`${snap.metrics.livePageCount} halaman hidup`}>
-            {snap.metrics.livePageCount}
-          </div>
-        ) : (
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate">
+      {/* Footer Meter & Controls */}
+      <div className={`shrink-0 border-t py-2 ${compact ? 'flex flex-col items-center gap-1.5 px-1' : 'px-2.5'}`} style={{ borderColor: 'var(--border)' }}>
+        {!compact && (
+          <div className="mb-1.5 flex items-center justify-between px-1 text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+            <span>
               {snap.metrics.livePageCount} hidup · {snap.metrics.appRamMB} MB
             </span>
             <span
-              className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold"
-              style={
-                snap.metrics.pressure === 'critical'
-                  ? { background: 'var(--danger-soft)', color: 'var(--danger)' }
-                  : snap.metrics.pressure === 'pressured'
-                    ? { background: 'var(--warn-soft)', color: 'var(--warn)' }
-                    : { background: 'var(--online-soft)', color: 'var(--online)' }
-              }
+              className="rounded-full px-1.5 py-0.5 text-[9.5px] font-bold uppercase"
+              style={{
+                background:
+                  snap.metrics.pressure === 'critical'
+                    ? 'var(--danger-soft)'
+                    : snap.metrics.pressure === 'pressured'
+                      ? 'var(--warn-soft)'
+                      : 'var(--online-soft)',
+                color:
+                  snap.metrics.pressure === 'critical'
+                    ? 'var(--danger)'
+                    : snap.metrics.pressure === 'pressured'
+                      ? 'var(--warn)'
+                      : 'var(--online)'
+              }}
             >
-              {snap.metrics.pressure === 'critical'
-                ? 'Kritis'
-                : snap.metrics.pressure === 'pressured'
-                  ? 'Tertekan'
-                  : 'Normal'}
+              {snap.metrics.pressure === 'normal' ? 'Lancar' : snap.metrics.pressure === 'pressured' ? 'Padat' : 'Kritis'}
             </span>
           </div>
         )}
+        <div className={`flex items-center ${compact ? 'flex-col gap-1' : 'gap-1.5'}`}>
+          <button
+            type="button"
+            title={isDark ? 'Ganti ke Tema Terang' : 'Ganti ke Tema Gelap'}
+            aria-label="Ganti tema"
+            onClick={() => void updateSettings({ theme: isDark ? 'light' : 'dark' })}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border hover:bg-[var(--card-hover)]"
+            style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+          >
+            {isDark ? <Sun size={13} /> : <Moon size={13} />}
+          </button>
+          <button
+            type="button"
+            title="Tidurkan semua halaman Muse yang idle"
+            onClick={() => void hibernateIdle()}
+            className={`flex h-7 items-center justify-center gap-1 rounded-lg border text-[11px] font-medium hover:bg-[var(--card-hover)] ${
+              compact ? 'w-7' : 'flex-1 px-2'
+            }`}
+            style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
+          >
+            <Zap size={12} />
+            {!compact && <span>{t(lang, 'hibernateIdle')}</span>}
+          </button>
+        </div>
       </div>
     </aside>
   )

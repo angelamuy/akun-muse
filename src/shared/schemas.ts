@@ -1,67 +1,37 @@
 import { z } from 'zod'
 import {
+  ASPECT_RATIOS,
   DEFAULT_MUSE_URL,
+  DURATIONS,
   MAX_ALIAS_LEN,
-  MAX_ZOOM,
+  MAX_PROJECT_NAME_LEN,
+  MAX_PROMPT_LEN,
+  MAX_SHOT_TITLE_LEN,
   MIN_ALIAS_LEN,
-  MIN_ZOOM,
-  PROFILE_ICONS
+  PROFILE_ICONS,
+  ZOOM_MAX,
+  ZOOM_MIN
 } from './constants'
-import type { AppSettings } from './types'
+import {
+  APERTURES,
+  ATMOSPHERE_TAGS,
+  AUDIO_MODES,
+  CAMERA_ANGLES,
+  CAMERA_RIGS,
+  GENERATION_MODES,
+  LENS_FOCALS,
+  LIGHTING_PRESETS,
+  MOTION_SPEEDS,
+  REFERENCE_ROLES,
+  SHOT_SIZES
+} from './cinema-catalog'
+import type { AppSettings, ViewBounds } from './types'
 
-const HEX_COLOR = /^#[0-9a-fA-F]{6}$/
-
-export const hexColorSchema = z.string().regex(HEX_COLOR, 'Warna harus berformat hex #RRGGBB')
-
-export const httpUrlSchema = z
-  .string()
-  .trim()
-  .max(2048)
-  .refine((v) => {
-    try {
-      const u = new URL(v)
-      return u.protocol === 'https:' || u.protocol === 'http:'
-    } catch {
-      return false
-    }
-  }, 'URL harus diawali http:// atau https://')
-
-export const aliasSchema = z
-  .string()
-  .trim()
-  .min(MIN_ALIAS_LEN, 'Alias wajib diisi')
-  .max(MAX_ALIAS_LEN, `Alias maksimal ${MAX_ALIAS_LEN} karakter`)
-
+export const idSchema = z.string().min(1).max(120)
+export const hexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Warna harus format hex #RRGGBB')
 export const profileIconSchema = z.enum(PROFILE_ICONS)
-
-export const idSchema = z.string().min(1).max(128)
-
-export const settingsSchema = z.object({
-  theme: z.enum(['light', 'dark', 'system']).default('system'),
-  language: z.enum(['id', 'en']).default('id'),
-  sidebarCompact: z.boolean().default(false),
-  performanceMode: z.enum(['balanced', 'eco']).default('balanced'),
-  notificationsEnabled: z.boolean().default(true),
-  autoUpdateCheck: z.boolean().default(false),
-  baseUrl: httpUrlSchema.default(DEFAULT_MUSE_URL),
-  customMediaDir: z.string().min(1).nullable().default(null),
-  allowOfficialAutoSwitch: z.boolean().default(false)
-})
-
-export const settingsPatchSchema = z
-  .object({
-    theme: z.enum(['light', 'dark', 'system']),
-    language: z.enum(['id', 'en']),
-    sidebarCompact: z.boolean(),
-    performanceMode: z.enum(['balanced', 'eco']),
-    notificationsEnabled: z.boolean(),
-    autoUpdateCheck: z.boolean(),
-    baseUrl: httpUrlSchema,
-    customMediaDir: z.string().min(1).nullable(),
-    allowOfficialAutoSwitch: z.boolean()
-  })
-  .partial()
-  .strict()
+export const zoomSchema = z.number().finite().min(ZOOM_MIN).max(ZOOM_MAX)
+export const aliasSchema = z.string().trim().min(MIN_ALIAS_LEN).max(MAX_ALIAS_LEN)
 
 export const createProfileSchema = z.object({
   alias: aliasSchema,
@@ -69,102 +39,134 @@ export const createProfileSchema = z.object({
   icon: profileIconSchema.default('initials')
 })
 
-export const updateProfilePatchSchema = z
+export const updateProfileSchema = z
   .object({
-    alias: aliasSchema,
-    avatarColor: hexColorSchema,
-    icon: profileIconSchema,
-    sortOrder: z.number().finite()
+    alias: aliasSchema.optional(),
+    avatarColor: hexColorSchema.optional(),
+    icon: profileIconSchema.optional(),
+    sortOrder: z.number().int().min(0).max(1000).optional()
   })
-  .partial()
   .strict()
 
-export const recordObservationSchema = z.object({
-  profileId: idSchema,
-  quotaType: z.enum(['general', 'video']),
-  status: z.enum(['unknown', 'available', 'limit']),
-  remainingPct: z.number().finite().nullable().optional(),
-  usedValue: z.number().finite().nullable().optional(),
-  capacityValue: z.number().finite().nullable().optional(),
-  unit: z.string().trim().max(32).nullable().optional(),
-  periodRule: z.string().trim().max(32).nullable().optional(),
-  planName: z.string().trim().max(64).nullable().optional(),
-  officialResetAtUtc: z.number().finite().nullable().optional(),
-  timeZone: z.string().trim().max(64).nullable().optional(),
-  source: z.enum(['official', 'manual_observation', 'estimate']),
-  sampleQuality: z
-    .enum(['valid', 'excluded_topup', 'excluded_plan_change', 'excluded_correction', 'excluded_wide_range'])
-    .optional(),
-  isSharedSchedule: z.boolean().optional(),
-  scheduleGroup: z.string().trim().max(64).nullable().optional(),
-  validUntilUtc: z.number().finite().nullable().optional(),
-  conflict: z.boolean().optional()
-})
-
-export const startJobSchema = z.object({
-  attemptId: idSchema,
-  profileId: idSchema,
-  title: z.string().trim().min(1).max(120),
-  promptSummary: z.string().trim().max(500),
-  needsPage: z.boolean(),
-  serverIndependent: z.boolean()
-})
-
-export const updateJobStatusSchema = z.object({
-  status: z.enum([
-    'draft',
-    'sending',
-    'processing',
-    'needs_action',
-    'uncertain',
-    'completed',
-    'rejected_or_failed',
-    'closed_locally'
-  ]),
-  externalJobRef: z.string().trim().max(256).nullable().optional(),
-  resultUrl: z.string().trim().max(2048).nullable().optional(),
-  failureReason: z.string().trim().max(500).nullable().optional(),
-  serverIndependent: z.boolean().optional(),
-  needsPage: z.boolean().optional()
-})
-
-export const saveDraftSchema = z.object({
-  id: idSchema.optional(),
-  profileId: idSchema,
-  title: z.string().trim().max(120),
-  content: z.string().max(100_000),
-  attachmentMediaIds: z.array(idSchema).max(50),
-  sourceContextInfo: z.string().max(500).nullable().optional()
-})
-
-export const statsQuerySchema = z.object({
-  profileId: idSchema.nullable(),
-  quotaType: z.enum(['general', 'video']),
-  granularity: z.enum(['daily', 'weekly', 'monthly'])
-})
-
-export const boundsSchema = z
+export const appSettingsPatchSchema = z
   .object({
-    x: z.number().finite(),
-    y: z.number().finite(),
-    width: z.number().finite().min(0),
-    height: z.number().finite().min(0)
+    theme: z.enum(['light', 'dark', 'system']).optional(),
+    language: z.enum(['id', 'en']).optional(),
+    sidebarCompact: z.boolean().optional(),
+    performanceMode: z.enum(['balanced', 'eco']).optional(),
+    customMediaDir: z.string().min(1).nullable().optional(),
+    assistDockOpen: z.boolean().optional()
+  })
+  .strict()
+
+export const storedSettingsSchema = z.object({
+  theme: z.enum(['light', 'dark', 'system']).default('dark'),
+  language: z.enum(['id', 'en']).default('id'),
+  sidebarCompact: z.boolean().default(false),
+  performanceMode: z.enum(['balanced', 'eco']).default('balanced'),
+  baseUrl: z.string().url().default(DEFAULT_MUSE_URL),
+  customMediaDir: z.string().min(1).nullable().default(null),
+  assistDockOpen: z.boolean().default(true)
+})
+
+export const shotBeatSchema = z.object({
+  id: z.string().min(1).max(80),
+  startSec: z.number().finite().min(0).max(60),
+  endSec: z.number().finite().min(0).max(60),
+  text: z.string().max(600)
+})
+
+export const shotReferenceSchema = z.object({
+  mediaId: idSchema,
+  role: z.enum(REFERENCE_ROLES.map((r) => r.id) as [string, ...string[]])
+})
+
+export const shotSpecSchema = z.object({
+  mode: z.enum(GENERATION_MODES.map((m) => m.id) as [string, ...string[]]),
+  aspectRatio: z.enum(ASPECT_RATIOS),
+  durationSec: z.number().refine((v): v is (typeof DURATIONS)[number] => (DURATIONS as readonly number[]).includes(v), {
+    message: 'Durasi harus 5, 8, 10, 15, 20, atau 30 detik'
+  }),
+  subject: z.string().max(1000),
+  action: z.string().max(1000),
+  setting: z.string().max(600),
+  multiBeatEnabled: z.boolean(),
+  beats: z.array(shotBeatSchema).max(12),
+  cameraMotionId: z.string().min(1).max(60),
+  motionSpeed: z.enum(MOTION_SPEEDS.map((s) => s.id) as [string, ...string[]]),
+  shotSize: z.enum(SHOT_SIZES.map((s) => s.id) as [string, ...string[]]),
+  cameraAngle: z.enum(CAMERA_ANGLES.map((a) => a.id) as [string, ...string[]]),
+  cameraRig: z.enum(CAMERA_RIGS.map((r) => r.id) as [string, ...string[]]),
+  lensFocal: z.enum(LENS_FOCALS.map((l) => l.id) as [string, ...string[]]),
+  aperture: z.enum(APERTURES.map((a) => a.id) as [string, ...string[]]),
+  lighting: z.enum(LIGHTING_PRESETS.map((l) => l.id) as [string, ...string[]]),
+  atmosphere: z.array(z.enum(ATMOSPHERE_TAGS.map((a) => a.id) as [string, ...string[]])).max(10),
+  audioMode: z.enum(AUDIO_MODES.map((a) => a.id) as [string, ...string[]]),
+  ambienceSfx: z.string().max(500),
+  dialogueLine: z.string().max(500),
+  musicMood: z.string().max(500),
+  references: z.array(shotReferenceSchema).max(20),
+  negativeNotes: z.string().max(500)
+})
+
+export const createProjectSchema = z.object({
+  name: z.string().trim().min(1).max(MAX_PROJECT_NAME_LEN),
+  description: z.string().max(400).default(''),
+  defaultAspectRatio: z.enum(ASPECT_RATIOS).default('16:9'),
+  defaultDurationSec: z
+    .number()
+    .refine((v): v is (typeof DURATIONS)[number] => (DURATIONS as readonly number[]).includes(v))
+    .default(10)
+})
+
+export const updateProjectSchema = z
+  .object({
+    name: z.string().trim().min(1).max(MAX_PROJECT_NAME_LEN).optional(),
+    description: z.string().max(400).optional(),
+    defaultAspectRatio: z.enum(ASPECT_RATIOS).optional(),
+    defaultDurationSec: z
+      .number()
+      .refine((v): v is (typeof DURATIONS)[number] => (DURATIONS as readonly number[]).includes(v))
+      .optional()
+  })
+  .strict()
+
+export const createShotSchema = z.object({
+  projectId: idSchema,
+  title: z.string().trim().min(1).max(MAX_SHOT_TITLE_LEN),
+  spec: shotSpecSchema.optional()
+})
+
+export const updateShotSchema = z
+  .object({
+    title: z.string().trim().min(1).max(MAX_SHOT_TITLE_LEN).optional(),
+    status: z.enum(['draft', 'in_muse', 'rendering', 'done']).optional(),
+    spec: shotSpecSchema.optional(),
+    customPromptOverride: z.string().max(MAX_PROMPT_LEN).nullable().optional(),
+    assignedProfileId: idSchema.nullable().optional(),
+    outputMediaId: idSchema.nullable().optional()
+  })
+  .strict()
+
+export const boundsSchema: z.ZodType<ViewBounds | null> = z
+  .object({
+    x: z.number().finite().min(-10000).max(20000),
+    y: z.number().finite().min(-10000).max(20000),
+    width: z.number().finite().min(0).max(20000),
+    height: z.number().finite().min(0).max(20000)
   })
   .nullable()
 
 export const navigateActionSchema = z.enum(['back', 'forward', 'reload', 'hard-reload', 'home'])
-export const zoomSchema = z.number().finite().min(MIN_ZOOM).max(MAX_ZOOM)
 
 export function createDefaultSettings(): AppSettings {
   return {
-    theme: 'system',
+    theme: 'dark',
     language: 'id',
     sidebarCompact: false,
     performanceMode: 'balanced',
-    notificationsEnabled: true,
-    autoUpdateCheck: false,
     baseUrl: DEFAULT_MUSE_URL,
     customMediaDir: null,
-    allowOfficialAutoSwitch: false
+    assistDockOpen: true
   }
 }

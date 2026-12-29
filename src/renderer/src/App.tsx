@@ -4,26 +4,21 @@ import { BrandMark } from './components/BrandMark'
 import { CrashRecoveryOverlay } from './components/CrashRecoveryOverlay'
 import { DbRecoveryScreen } from './components/DbRecoveryScreen'
 import {
-  AmbiguousJobModal,
   BackupRestoreModal,
-  ContinueContextModal,
   DeleteProfileModal,
   ExitConfirmModal,
   ProfileModal,
-  RecordObservationModal,
-  ReloadRiskModal,
-  StartManagedJobModal
+  ReloadRiskModal
 } from './components/modals'
 import { Sidebar } from './components/Sidebar'
+import { StudioAssistDock } from './components/StudioAssistDock'
 import { TopControlStrip } from './components/TopControlStrip'
 import { useShortcuts } from './hooks/useShortcuts'
 import { useViewportSync } from './hooks/useViewportSync'
 import { useAppStore } from './store/useAppStore'
-import { ActivityResultsView } from './views/ActivityResultsView'
-import { DashboardView } from './views/DashboardView'
-import { ProfileDetailView } from './views/ProfileDetailView'
-import { SettingsView } from './views/SettingsView'
-import { StatisticsView } from './views/StatisticsView'
+import { AccountsSystemView } from './views/AccountsSystemView'
+import { CinemaStudioView } from './views/CinemaStudioView'
+import { MediaVaultView } from './views/MediaVaultView'
 
 function resolveSystemDark(): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -46,7 +41,7 @@ export default function App(): React.JSX.Element {
   useShortcuts()
 
   useEffect(() => {
-    void init().catch((err) => console.error('Gagal memuat workspace:', err))
+    void init().catch((err) => console.error('Gagal memuat Cinema Studio:', err))
   }, [init])
 
   useEffect(() => {
@@ -63,12 +58,10 @@ export default function App(): React.JSX.Element {
     return () => mq.removeEventListener('change', apply)
   }, [snap.settings.theme, setIsDark])
 
-  // Mode Hemat mematikan animasi nonesensial (PF-03)
   useEffect(() => {
     document.documentElement.classList.toggle('eco-mode', snap.settings.performanceMode === 'eco')
   }, [snap.settings.performanceMode])
 
-  // Sembunyikan WebContentsView secara ringan saat modal terbuka (tanpa blur berat, UX-01)
   useEffect(() => {
     void window.akunMuse.view.setOverlayHidden(modal !== null).catch(() => undefined)
   }, [modal])
@@ -77,7 +70,7 @@ export default function App(): React.JSX.Element {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ background: 'var(--bg)', color: 'var(--text-muted)' }}>
         <BrandMark size={48} />
-        <span className="text-[13px] font-medium">Memuat Akun Muse…</span>
+        <span className="text-[13px] font-medium">Memuat Cinema Studio…</span>
       </div>
     )
   }
@@ -94,7 +87,6 @@ export default function App(): React.JSX.Element {
       <Sidebar />
 
       <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Global lightweight toast banner (di luar area WebContentsView saat tidak di Muse, dan di atas strip saat di Muse) */}
         {toast && (
           <div
             role="status"
@@ -127,23 +119,28 @@ export default function App(): React.JSX.Element {
           </div>
         )}
 
-        {screen === 'dashboard' && <DashboardView />}
-        {screen === 'profile-detail' && <ProfileDetailView />}
-        {screen === 'activity' && <ActivityResultsView />}
-        {screen === 'statistics' && <StatisticsView />}
-        {screen === 'settings' && <SettingsView />}
+        {screen === 'studio' && <CinemaStudioView />}
+        {screen === 'vault' && <MediaVaultView />}
+        {screen === 'accounts' && <AccountsSystemView />}
 
         {isMuseScreen && (
           <div className="flex min-h-0 flex-1 flex-col">
             <TopControlStrip />
-            <div ref={viewportRef} id="muse-viewport" className="relative min-h-0 flex-1 overflow-hidden" style={{ background: 'var(--bg)' }}>
-              {isCrashed && <CrashRecoveryOverlay />}
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              {snap.settings.assistDockOpen && <StudioAssistDock />}
+              <div
+                ref={viewportRef}
+                id="muse-viewport"
+                className="relative min-h-0 flex-1 overflow-hidden"
+                style={{ background: 'var(--bg)' }}
+              >
+                {isCrashed && <CrashRecoveryOverlay />}
+              </div>
             </div>
           </div>
         )}
       </main>
 
-      {/* Modals */}
       {modal?.type === 'profile' && modal.mode === 'create' && (
         <ProfileModal mode="create" onClose={() => setModal(null)} />
       )}
@@ -152,22 +149,6 @@ export default function App(): React.JSX.Element {
       )}
       {modal?.type === 'delete-profile' && (
         <DeleteProfileModal profileId={modal.profileId} onClose={() => setModal(null)} />
-      )}
-      {modal?.type === 'record-observation' && (
-        <RecordObservationModal
-          profileId={modal.profileId}
-          initialQuotaType={modal.quotaType}
-          onClose={() => setModal(null)}
-        />
-      )}
-      {modal?.type === 'start-job' && (
-        <StartManagedJobModal profileId={modal.profileId} onClose={() => setModal(null)} />
-      )}
-      {modal?.type === 'ambiguous-job' && (
-        <AmbiguousJobModal jobId={modal.jobId} onClose={() => setModal(null)} />
-      )}
-      {modal?.type === 'continue-context' && (
-        <ContinueContextModal sourceProfileId={modal.sourceProfileId} onClose={() => setModal(null)} />
       )}
       {modal?.type === 'backup-restore' && <BackupRestoreModal onClose={() => setModal(null)} />}
       {modal?.type === 'exit-confirm' && <ExitConfirmModal risks={modal.risks} onClose={() => setModal(null)} />}

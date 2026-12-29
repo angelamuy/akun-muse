@@ -1,7 +1,7 @@
 {
   "name": "akun-muse",
-  "version": "2.0.0-preview.1",
-  "description": "Akun Muse — ruang kerja multi-account terisolasi untuk muse.ai (Windows 10/11)",
+  "version": "3.0.0",
+  "description": "Akun Muse — Cinema Studio & multi-account workspace for muse.ai (Windows 10/11)",
   "main": "./out/main/index.js",
   "author": "Akun Muse",
   "license": "MIT",

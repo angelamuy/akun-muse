@@ -10,7 +10,6 @@ import type {
   ProfileRuntimeStatus,
   RuntimeMap,
   UiCommand,
-  VideoJob,
   ViewBounds
 } from '../shared/types'
 import { evaluateExitRisks, evaluateHibernationDecision } from './core/hibernation-policy'
@@ -20,10 +19,6 @@ import type { SessionManager } from './session-manager'
 
 export { isAuthOrMuseUrl }
 
-/**
- * Deteksi murni apakah URL adalah halaman login resmi `muse.ai`.
- * Mengembalikan `false` untuk error jaringan / `chrome-error://` / domain lain (AK-04).
- */
 export function isMuseLoginUrl(rawUrl: string): boolean {
   if (!rawUrl || rawUrl.startsWith('chrome-error://')) return false
   try {
@@ -63,9 +58,11 @@ export interface ViewManagerDeps {
   sessions: SessionManager
   getBaseUrl: () => string
   getProfileAlias: (profileId: string) => string
-  getActiveJobsForProfile: (profileId: string) => VideoJob[]
-  isK4Verified: () => boolean
-  getResourceSnapshot: () => { pressure: 'normal' | 'pressured' | 'critical'; systemFreeRamGiB: number; estimatedPageCostMB: number | null }
+  getResourceSnapshot: () => {
+    pressure: 'normal' | 'pressured' | 'critical'
+    systemFreeRamGiB: number
+    estimatedPageCostMB: number | null
+  }
   onRuntimeUpdate: (profileId: string, status: ProfileRuntimeStatus) => void
   onProfilePersist: (profileId: string, patch: { lastUrl?: string; zoomFactor?: number; lastUsedAtUtc?: number }) => void
   onAuthStateDetected?: (profileId: string, state: 'authenticated' | 'login_required') => void
@@ -77,15 +74,10 @@ interface LiveView {
   profileId: string
   crashed: boolean
   loading: boolean
-  checking: boolean
   keepAwake: boolean
-  hasDirtyPrompt: boolean
-  hasActiveUpload: boolean
+  isRendering: boolean
+  activeShotId: string | null
   hasActiveDownload: boolean
-  hasOpenPreview: boolean
-  hasPendingApproval: boolean
-  hasUncertainSend: boolean
-  hasPageDependentJob: boolean
   currentUrl: string
   zoomFactor: number
   canGoBack: boolean
@@ -99,24 +91,18 @@ function emptyProtection(): ProfileProtectionState {
   return {
     reasons: [],
     keepAwake: false,
-    hasDirtyPrompt: false,
+    isRendering: false,
     hasActiveLogin: false,
-    hasActiveUpload: false,
-    hasActiveDownload: false,
-    hasOpenPreview: false,
-    hasPendingApproval: false,
-    hasUncertainSend: false,
-    hasPageDependentJob: false
+    hasActiveDownload: false
   }
 }
 
 /**
- * Pool `WebContentsView` dengan aturan PRD:
- * - Satu halaman terlihat pada satu waktu (HB-03).
- * - Evaluasi hibernasi 4 tingkat tanpa jeda buatan (HB-01).
- * - Tidak pernah melepas halaman terlindungi untuk memberi ruang halaman baru (HB-03).
- * - Buka profil tidur selalu ke beranda resmi kecuali `targetUrl` eksplisit (HB-02).
- * - Tidak memakai blur berat / capturePage overlay (UX-01).
+ * Pool `WebContentsView` untuk Akun Muse v3.0 Cinema Studio:
+ * - Satu halaman Muse terlihat pada satu waktu.
+ * - Akun dengan `isRendering`, `keepAwake`, login popup, atau unduhan aktif tetap hidup di latar
+ *   sehingga Muse 1 bisa merender video sambil pengguna menyiapkan Shot 2 di Muse 2!
+ * - Akun idle otomatis ditidurkan saat berpindah/diminimalkan atau saat menekan `Tidurkan Idle`.
  */
 export class ViewManager {
   private readonly views = new Map<string, LiveView>()
@@ -148,6 +134,10 @@ export class ViewManager {
     return this.activeId
   }
 
+  getActiveShot(profileId: string): string | null {
+    return this.views.get(profileId)?.activeShotId ?? null
+  }
+
   hasView(profileId: string): boolean {
     return this.views.has(profileId)
   }
@@ -157,9 +147,7 @@ export class ViewManager {
     for (const lv of this.views.values()) {
       const dec = evaluateHibernationDecision({
         isVisible: false,
-        protection: this.buildProtection(lv),
-        activeJobs: this.deps.getActiveJobsForProfile(lv.profileId),
-        k4Verified: this.deps.isK4Verified()
+        protection: this.buildProtection(lv)
       })
       if (!dec.canRelease) protectedCount++
     }
@@ -171,34 +159,25 @@ export class ViewManager {
     const p: ProfileProtectionState = {
       reasons: [],
       keepAwake: lv.keepAwake,
-      hasDirtyPrompt: lv.hasDirtyPrompt,
+      isRendering: lv.isRendering,
       hasActiveLogin,
-      hasActiveUpload: lv.hasActiveUpload,
-      hasActiveDownload: lv.hasActiveDownload,
-      hasOpenPreview: lv.hasOpenPreview,
-      hasPendingApproval: lv.hasPendingApproval,
-      hasUncertainSend: lv.hasUncertainSend,
-      hasPageDependentJob: lv.hasPageDependentJob
+      hasActiveDownload: lv.hasActiveDownload
     }
-    const dec = evaluateHibernationDecision({
-      isVisible: false,
-      protection: p,
-      activeJobs: this.deps.getActiveJobsForProfile(lv.profileId),
-      k4Verified: this.deps.isK4Verified()
-    })
-    p.reasons = dec.reasons
+    p.reasons = evaluateHibernationDecision({ isVisible: false, protection: p }).reasons
     return p
   }
 
   private statusOf(lv: LiveView): ProfileRuntimeStatus {
-    let pageState: ProfileRuntimeStatus['pageState']
-    if (lv.crashed) pageState = 'crashed'
-    else if (lv.loading) pageState = 'loading'
-    else pageState = 'active'
+    const pageState: ProfileRuntimeStatus['pageState'] = lv.crashed
+      ? 'crashed'
+      : lv.loading
+        ? 'loading'
+        : 'active'
     return {
       pageState,
-      checking: lv.checking,
       keepAwake: lv.keepAwake,
+      isRendering: lv.isRendering,
+      activeShotId: lv.activeShotId,
       currentUrl: lv.currentUrl,
       canGoBack: lv.canGoBack,
       canGoForward: lv.canGoForward,
@@ -211,8 +190,9 @@ export class ViewManager {
     if (!lv) {
       return {
         pageState: 'sleeping',
-        checking: false,
         keepAwake: false,
+        isRendering: false,
+        activeShotId: null,
         currentUrl: '',
         canGoBack: false,
         canGoForward: false,
@@ -239,13 +219,7 @@ export class ViewManager {
     this.deps.onRuntimeUpdate(lv.profileId, this.statusOf(lv))
   }
 
-  /**
-   * HB-01 / HB-02 / HB-03: Buka halaman profil.
-   * - Jika profil sudah hidup (terlindungi), langsung fokuskan tanpa memuat ulang.
-   * - Jika profil tidur, buka beranda resmi (kecuali `targetUrl` eksplisit untuk Buka pekerjaan).
-   * - Sebelum menambah halaman baru di atas halaman terlindungi, cek kapasitas RAM (PF-01).
-   */
-  openProfile(profile: ProfileRecord, opts?: { targetUrl?: string }): OpenProfileResult {
+  openProfile(profile: ProfileRecord, opts?: { targetUrl?: string; activeShotId?: string | null }): OpenProfileResult {
     const win = this.deps.getWindow()
     if (!win || win.isDestroyed()) return { opened: false, deferred: false, reason: 'Jendela utama tidak tersedia' }
 
@@ -259,7 +233,7 @@ export class ViewManager {
           return {
             opened: false,
             deferred: true,
-            reason: res.reason ?? 'Kapasitas RAM tidak mencukupi untuk membuka halaman tambahan.'
+            reason: res.reason ?? 'RAM terbatas untuk membuka halaman Muse tambahan.'
           }
         }
       }
@@ -270,9 +244,12 @@ export class ViewManager {
       void lv.view.webContents.loadURL(opts.targetUrl).catch(() => undefined)
     }
 
+    if (opts?.activeShotId !== undefined) {
+      lv.activeShotId = opts.activeShotId
+    }
+
     this.activeId = profile.id
 
-    // Lepas view lama dan evaluasi hibernasi segera (HB-01)
     if (previousActive && previousActive !== profile.id) {
       const prev = this.views.get(previousActive)
       if (prev) {
@@ -293,7 +270,6 @@ export class ViewManager {
     return { opened: true, deferred: false }
   }
 
-  /** Kembali ke Dashboard / layar lokal: sembunyikan view aktif dan segera evaluasi hibernasi aman. */
   hideActiveView(): void {
     const win = this.deps.getWindow()
     const prevId = this.activeId
@@ -308,7 +284,6 @@ export class ViewManager {
     }
   }
 
-  /** Lepas semua halaman aman yang sedang tidak terlihat (mis. saat minimize atau tekanan memori kritis). */
   hibernateAllSafeHidden(includeActiveIfWindowHidden = false): number {
     let released = 0
     for (const id of [...this.views.keys()]) {
@@ -324,13 +299,9 @@ export class ViewManager {
     if (!lv) return { released: false, reasons: [] }
 
     const isVisible = !forceHidden && this.activeId === profileId && !this.overlayHidden
-    const protection = this.buildProtection(lv)
-    const activeJobs = this.deps.getActiveJobsForProfile(profileId)
     const dec = evaluateHibernationDecision({
       isVisible,
-      protection,
-      activeJobs,
-      k4Verified: this.deps.isK4Verified()
+      protection: this.buildProtection(lv)
     })
 
     if (!dec.canRelease) {
@@ -358,14 +329,10 @@ export class ViewManager {
     return { released: true, reasons: [] }
   }
 
-  /** RC-01: Daftar risiko nyata di seluruh halaman hidup (Keep Awake saja tidak termasuk!). */
   getAllExitRisks(): ExitRiskItem[] {
     const items: ExitRiskItem[] = []
-    const checkedProfiles = new Set<string>()
-
     for (const lv of this.views.values()) {
-      checkedProfiles.add(lv.profileId)
-      const risks = evaluateExitRisks(this.buildProtection(lv), this.deps.getActiveJobsForProfile(lv.profileId))
+      const risks = evaluateExitRisks(this.buildProtection(lv))
       if (risks.length > 0) {
         items.push({
           profileId: lv.profileId,
@@ -385,10 +352,19 @@ export class ViewManager {
     if (!enabled && profileId !== this.activeId) this.hibernateIfSafe(profileId)
   }
 
-  setDirtyPrompt(profileId: string, dirty: boolean): void {
+  setRendering(profileId: string, enabled: boolean, shotId?: string | null): void {
     const lv = this.views.get(profileId)
     if (!lv) return
-    lv.hasDirtyPrompt = dirty
+    lv.isRendering = enabled
+    if (shotId !== undefined) lv.activeShotId = shotId
+    this.emit(lv)
+    if (!enabled && profileId !== this.activeId) this.hibernateIfSafe(profileId)
+  }
+
+  setActiveShot(profileId: string, shotId: string | null): void {
+    const lv = this.views.get(profileId)
+    if (!lv) return
+    lv.activeShotId = shotId
     this.emit(lv)
   }
 
@@ -398,13 +374,6 @@ export class ViewManager {
     lv.hasActiveDownload = active
     this.emit(lv)
     if (!active && profileId !== this.activeId) this.hibernateIfSafe(profileId)
-  }
-
-  notifyJobsChanged(profileId: string): void {
-    const lv = this.views.get(profileId)
-    if (!lv) return
-    this.emit(lv)
-    if (profileId !== this.activeId) this.hibernateIfSafe(profileId)
   }
 
   setBounds(bounds: ViewBounds | null): void {
@@ -438,9 +407,7 @@ export class ViewManager {
     if ((action === 'reload' || action === 'hard-reload' || action === 'home') && !force && !lv.crashed) {
       const dec = evaluateHibernationDecision({
         isVisible: false,
-        protection: this.buildProtection(lv),
-        activeJobs: this.deps.getActiveJobsForProfile(lv.profileId),
-        k4Verified: this.deps.isK4Verified()
+        protection: this.buildProtection(lv)
       })
       const realReasons = dec.reasons.filter((r) => r !== 'Keep Awake aktif')
       if (realReasons.length > 0) {
@@ -529,8 +496,7 @@ export class ViewManager {
         backgroundThrottling: true
       }
     })
-    view.setBackgroundColor('#FFFFFF')
-    // Pencegahan kebocoran IP lokal via WebRTC
+    view.setBackgroundColor('#0B0D12')
     view.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
 
     const initialZoom = clampZoom(profile.zoomFactor)
@@ -539,15 +505,10 @@ export class ViewManager {
       profileId: profile.id,
       crashed: false,
       loading: true,
-      checking: false,
       keepAwake: false,
-      hasDirtyPrompt: false,
-      hasActiveUpload: false,
+      isRendering: false,
+      activeShotId: null,
       hasActiveDownload: false,
-      hasOpenPreview: false,
-      hasPendingApproval: false,
-      hasUncertainSend: false,
-      hasPageDependentJob: false,
       currentUrl: startUrl,
       zoomFactor: initialZoom,
       canGoBack: false,
@@ -569,16 +530,25 @@ export class ViewManager {
       this.popups.attach(lv.profileId, popup, ses)
     })
 
-    // UX-02: Hanya tangkap pintasan navigasi aplikasi yang tidak mengganggu pengetikan di Muse
+    // Pintasan aman yang tidak mengganggu pengetikan prompt di halaman Muse
     wc.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown' || this.overlayHidden || !(input.control || input.meta) || input.alt) return
       const key = input.key.toLowerCase()
       if (!input.shift && key === 'n') {
         event.preventDefault()
         this.deps.onShortcut?.({ type: 'open-profile-modal', mode: 'create' })
-      } else if (!input.shift && key === 'k') {
+      } else if (!input.shift && key === '1') {
         event.preventDefault()
-        this.deps.onShortcut?.({ type: 'shortcut-search' })
+        this.deps.onShortcut?.({ type: 'navigate', screen: 'studio' })
+      } else if (!input.shift && key === '2') {
+        event.preventDefault()
+        this.deps.onShortcut?.({ type: 'navigate', screen: 'muse' })
+      } else if (!input.shift && key === '3') {
+        event.preventDefault()
+        this.deps.onShortcut?.({ type: 'navigate', screen: 'vault' })
+      } else if (!input.shift && key === '4') {
+        event.preventDefault()
+        this.deps.onShortcut?.({ type: 'navigate', screen: 'accounts' })
       } else if (!input.shift && key === 'pageup') {
         event.preventDefault()
         this.deps.onShortcut?.({ type: 'shortcut-cycle-profile', direction: -1 })

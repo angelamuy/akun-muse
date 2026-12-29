@@ -21,10 +21,6 @@ export class BackupManager {
     this.now = now
   }
 
-  /**
-   * BK-01: Buat cadangan terverifikasi sebelum perubahan besar (migrasi, impor, pembaruan).
-   * Jika pembuatan atau verifikasi gagal, lemparkan error agar perubahan dibatalkan.
-   */
   async createBackup(opts: {
     kind: BackupRecord['kind']
     passphrase?: string
@@ -41,13 +37,7 @@ export class BackupManager {
       includedMediaIds: opts.includeMediaIds ?? []
     }
     const plainJson = JSON.stringify(payloadObj)
-    const hasDrafts = Array.isArray(payloadObj.drafts) && payloadObj.drafts.length > 0
-
-    // BK-03: Wajibkan perlindungan enkripsi bila ekspor manual memuat draf sensitif dan passphrase disediakan
     const encrypted = Boolean(opts.passphrase)
-    if (opts.kind === 'manual' && hasDrafts && !opts.passphrase && opts.label?.startsWith('export:')) {
-      throw new Error('Ekspor manual yang memuat draf wajib dilindungi kata sandi enkripsi')
-    }
 
     const content = encrypted ? encryptPortablePayload(plainJson, opts.passphrase!) : plainJson
     const ext = encrypted ? 'ambak.enc' : 'ambak.json'
@@ -64,7 +54,6 @@ export class BackupManager {
     }
     await fs.rename(tmpPath, filePath)
 
-    // Verifikasi integritas dengan membaca kembali dan mem-parse isi file
     const readBack = await fs.readFile(filePath, 'utf8')
     const checksum = sha256(readBack)
     const verifiedPlain = encrypted ? decryptPortablePayload(readBack, opts.passphrase!) : readBack
@@ -82,8 +71,8 @@ export class BackupManager {
       sha256: checksum,
       scopeJson: JSON.stringify({
         profiles: Array.isArray(payloadObj.profiles) ? payloadObj.profiles.length : 0,
-        observations: Array.isArray(payloadObj.quota_observations) ? payloadObj.quota_observations.length : 0,
-        drafts: Array.isArray(payloadObj.drafts) ? payloadObj.drafts.length : 0,
+        projects: Array.isArray(payloadObj.studio_projects) ? payloadObj.studio_projects.length : 0,
+        shots: Array.isArray(payloadObj.studio_shots) ? payloadObj.studio_shots.length : 0,
         mediaRefs: opts.includeMediaIds?.length ?? 0
       }),
       encrypted,
@@ -100,10 +89,6 @@ export class BackupManager {
     return record
   }
 
-  /**
-   * BK-02: Pertahankan 7 cadangan otomatis valid terbaru.
-   * Hapus yang ke-8 hanya setelah cadangan baru terverifikasi, dan tunda yang dipin untuk pembaruan.
-   */
   async rotateAutoBackups(): Promise<number> {
     const autoBackups = this.db
       .listBackups()
@@ -134,7 +119,11 @@ export class BackupManager {
     }
   }
 
-  async exportEncryptedToFile(destPath: string, passphrase: string, includeMediaIds: string[] = []): Promise<BackupRecord> {
+  async exportEncryptedToFile(
+    destPath: string,
+    passphrase: string,
+    includeMediaIds: string[] = []
+  ): Promise<BackupRecord> {
     const rec = await this.createBackup({
       kind: 'manual',
       passphrase,
@@ -145,46 +134,38 @@ export class BackupManager {
     return rec
   }
 
-  /**
-   * BK-03: Pulihkan selektif.
-   * 1. Validasi integritas SHA-256 & kompatibilitas skema.
-   * 2. Buat cadangan kondisi sekarang terlebih dahulu (`pre_change`).
-   * 3. Terapkan dalam transaksi SQLite atomik (tanpa mengembalikan kredensial/sesi).
-   */
   async restoreFromBackup(
     backupId: string,
-    opts: { passphrase?: string; profiles?: boolean; stats?: boolean; drafts?: boolean; settings?: boolean }
+    opts: { passphrase?: string; profiles?: boolean; studio?: boolean; settings?: boolean }
   ): Promise<{ ok: boolean; message: string }> {
     const rec = this.db.listBackups().find((b) => b.id === backupId)
-    if (!rec) return { ok: false, message: 'Cadangan tidak ditemukan' }
+    if (!rec) return { ok: false, message: 'Cadangan tidak ditemukan.' }
 
     const raw = await fs.readFile(rec.filePath, 'utf8')
-    const actualHash = sha256(raw)
-    if (actualHash !== rec.sha256) {
-      return { ok: false, message: 'Integritas cadangan gagal (SHA-256 tidak cocok). Pemulihan dibatalkan.' }
+    if (sha256(raw) !== rec.sha256) {
+      return { ok: false, message: 'Integritas file cadangan rusak (checksum SHA-256 tidak cocok).' }
     }
 
-    let plain = raw
+    let plain: string
     if (rec.encrypted || isEncryptedEnvelope(raw)) {
-      if (!opts.passphrase) return { ok: false, message: 'Masukkan kata sandi untuk membuka cadangan terenkripsi' }
+      if (!opts.passphrase) return { ok: false, message: 'Kata sandi diperlukan untuk membuka cadangan terenkripsi.' }
       try {
         plain = decryptPortablePayload(raw, opts.passphrase)
       } catch {
-        return { ok: false, message: 'Kata sandi salah atau file rusak' }
+        return { ok: false, message: 'Kata sandi salah atau file cadangan rusak.' }
       }
+    } else {
+      plain = raw
     }
 
-    const parsed = JSON.parse(plain) as Record<string, unknown>
-    if (parsed.schemaVersion !== SCHEMA_VERSION) {
-      return {
-        ok: false,
-        message: `Versi skema cadangan (${String(parsed.schemaVersion)}) tidak kompatibel dengan aplikasi ini (${SCHEMA_VERSION})`
-      }
+    const payload = JSON.parse(plain) as Record<string, unknown>
+    const ver = Number(payload.schemaVersion)
+    if (ver !== 1 && ver !== SCHEMA_VERSION) {
+      return { ok: false, message: `Versi skema cadangan (${ver}) tidak kompatibel.` }
     }
 
-    // Simpan kondisi saat ini sebelum menerapkan restorasi
     await this.createBackup({ kind: 'pre_change', label: 'before-restore' })
-    this.db.applyBackupPayload(parsed, opts)
-    return { ok: true, message: 'Pemulihan selesai. Sesi login perlu diperbarui karena bahan autentikasi tidak ikut dicadangkan.' }
+    this.db.restoreBackupPayload(payload, opts)
+    return { ok: true, message: 'Pemulihan selesai. Sesi login & cookie tetap tidak diubah.' }
   }
 }

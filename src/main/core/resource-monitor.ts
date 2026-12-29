@@ -3,9 +3,8 @@ import os from 'node:os'
 import {
   CPU_PRESSURED_PCT,
   CPU_RECOVERY_PCT,
-  DISK_RECOVER_BYTES,
-  DISK_WARN_BYTES,
   GIB,
+  MIN_FREE_DISK_BYTES,
   RAM_CRITICAL_GIB,
   RAM_PRESSURED_GIB,
   RAM_RECOVERY_GIB,
@@ -24,12 +23,6 @@ export function createPressureState(): PressureStateMachine {
   return { pressure: 'normal', highCpuConsecutive: 0, recoverySinceUtc: null }
 }
 
-/**
- * PF-01: Evaluator murni pengendalian beban sistem.
- * - Kritis: RAM < 0.75 GiB (1 sampel) atau sinyal kritis OS.
- * - Tertekan: RAM < 1.25 GiB (1 sampel) atau rata-rata CPU >= 70% pada 2 sampel berurutan.
- * - Pulih: RAM >= 1.75 GiB dan CPU < 50% selama 30 detik berturut-turut tanpa sinyal kritis.
- */
 export function evaluatePressureStep(
   state: PressureStateMachine,
   sample: {
@@ -63,11 +56,9 @@ export function evaluatePressureStep(
     return next
   }
 
-  // Sedang pressured/critical tetapi ambang kritis sudah lewat
   if (sample.freeRamGiB >= RAM_RECOVERY_GIB && sample.cpuPct < CPU_RECOVERY_PCT) {
     if (next.recoverySinceUtc === null) {
       next.recoverySinceUtc = sample.nowUtc
-      // Jika sebelumnya critical tetapi sekarang tidak critical dan belum pulih 30 detik -> turun ke pressured
       next.pressure = 'pressured'
       return next
     }
@@ -85,29 +76,6 @@ export function evaluatePressureStep(
   return next
 }
 
-/**
- * MD-02 & NF-05: Hysteresis peringatan ruang disk (< 15 GB aktif, pulih saat >= 17 GB).
- */
-export function evaluateDiskGuard(
-  currentlyWarned: boolean,
-  freeBytes: number | null
-): { warningActive: boolean; shouldNotify: boolean } {
-  if (freeBytes === null || !Number.isFinite(freeBytes)) {
-    return { warningActive: currentlyWarned, shouldNotify: false }
-  }
-  if (!currentlyWarned && freeBytes < DISK_WARN_BYTES) {
-    return { warningActive: true, shouldNotify: true }
-  }
-  if (currentlyWarned && freeBytes >= DISK_RECOVER_BYTES) {
-    return { warningActive: false, shouldNotify: false }
-  }
-  return { warningActive: currentlyWarned, shouldNotify: false }
-}
-
-/**
- * HB-03 & PF-01: Cek apakah aman membuka halaman penuh tambahan.
- * Menyisakan 1.25 GiB RAM bebas setelah memperhitungkan biaya halaman tambahan.
- */
 export function canOpenAdditionalPage(metrics: {
   pressure: PressureLevel
   systemFreeRamGiB: number
@@ -120,7 +88,6 @@ export function canOpenAdditionalPage(metrics: {
     return { allowed: false, reason: 'Sistem sedang tertekan (RAM rendah atau CPU tinggi).' }
   }
   if (metrics.estimatedPageCostMB === null) {
-    // Tetap izinkan jika permintaan eksplisit pengguna, namun beri catatan
     return { allowed: true }
   }
   const projectedFreeGiB = metrics.systemFreeRamGiB - (metrics.estimatedPageCostMB * 1_000_000) / GIB
@@ -138,9 +105,6 @@ export interface ResourceMonitorDeps {
   getAppMetrics: () => Array<{ memory: { workingSetSize: number }; cpu: { percentCPUUsage: number } }>
   getLiveCounts: () => { live: number; protected: number }
   isOnline: () => boolean
-  getDiskWarnLatched: () => boolean
-  setDiskWarnLatched: (warned: boolean) => void
-  onDiskLowWarning: (freeBytes: number) => void
   onCriticalPressure: () => void
   onUpdate: (metrics: ResourceMetrics) => void
   estimatedPageCostMB?: number | null
@@ -163,7 +127,7 @@ export class ResourceMonitor {
       appRamMB: 0,
       appCpuPct: 0,
       diskFreeBytes: null,
-      diskWarningActive: deps.getDiskWarnLatched(),
+      diskWarningActive: false,
       online: deps.isOnline(),
       sampledAtUtc: Date.now(),
       estimatedPageCostMB: deps.estimatedPageCostMB ?? 220,
@@ -219,7 +183,6 @@ export class ResourceMonitor {
     const systemCpuPct = this.computeSystemCpuPct()
 
     const appProcs = this.deps.getAppMetrics()
-    // workingSetSize dalam KiB
     const appRamMB = Math.round(appProcs.reduce((sum, p) => sum + p.memory.workingSetSize, 0) / 1024)
     const logicalCpus = Math.max(1, os.cpus().length)
     const appCpuPct =
@@ -231,14 +194,6 @@ export class ResourceMonitor {
       diskFreeBytes = stat.bavail * stat.bsize
     } catch {
       diskFreeBytes = null
-    }
-
-    const diskGuard = evaluateDiskGuard(this.deps.getDiskWarnLatched(), diskFreeBytes)
-    if (diskGuard.warningActive !== this.deps.getDiskWarnLatched()) {
-      this.deps.setDiskWarnLatched(diskGuard.warningActive)
-    }
-    if (diskGuard.shouldNotify && diskFreeBytes !== null) {
-      this.deps.onDiskLowWarning(diskFreeBytes)
     }
 
     this.state = evaluatePressureStep(this.state, {
@@ -260,7 +215,7 @@ export class ResourceMonitor {
       appRamMB,
       appCpuPct,
       diskFreeBytes,
-      diskWarningActive: diskGuard.warningActive,
+      diskWarningActive: diskFreeBytes !== null && diskFreeBytes < MIN_FREE_DISK_BYTES,
       online: this.deps.isOnline(),
       sampledAtUtc: nowUtc,
       estimatedPageCostMB: this.deps.estimatedPageCostMB ?? 220,

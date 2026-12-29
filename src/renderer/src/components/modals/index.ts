@@ -1,7 +1,4 @@
 export { ProfileModal } from './ProfileModal'
 export { DeleteProfileModal } from './DeleteProfileModal'
-export { RecordObservationModal } from './RecordObservationModal'
-export { StartManagedJobModal, AmbiguousJobModal, ReloadRiskModal } from './JobModals'
-export { ContinueContextModal } from './ContinueContextModal'
-export { BackupRestoreModal } from './BackupRestoreModal'
+export { BackupRestoreModal, ReloadRiskModal } from './BackupRestoreModal'
 export { ExitConfirmModal } from './ExitConfirmModal'

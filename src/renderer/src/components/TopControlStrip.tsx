@@ -1,37 +1,38 @@
+import { useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Clapperboard,
-  Gauge,
+  Clock,
   Home,
-  LayoutDashboard,
   Lock,
   Minus,
-  Moon,
+  PanelLeft,
   Plus,
-  RotateCw,
-  Shield
+  Radio,
+  RotateCw
 } from 'lucide-react'
-import { clampZoom, TOP_STRIP_HEIGHT, ZOOM_STEPS } from '../../../shared/constants'
-import { t } from '../../../shared/i18n'
+import { clampZoom, COOLDOWN_PRESETS_MINUTES, TOP_STRIP_HEIGHT, ZOOM_STEPS } from '../../../shared/constants'
+import { pickBestAccountForShot } from '../../../shared/cinema-compiler'
 import { useAppStore } from '../store/useAppStore'
 import { ProfileAvatar } from './ProfileIcon'
 
-/** Bilah kontrol atas untuk layar Halaman Muse (PRD 5.3 & VD-02). */
 export function TopControlStrip(): React.JSX.Element {
   const snap = useAppStore((s) => s.snap)
   const selectedProfileId = useAppStore((s) => s.selectedProfileId)
+  const selectedShotId = useAppStore((s) => s.selectedShotId)
   const navigate = useAppStore((s) => s.navigate)
-  const setModal = useAppStore((s) => s.setModal)
+  const updateSettings = useAppStore((s) => s.updateSettings)
   const showToast = useAppStore((s) => s.showToast)
 
-  const lang = snap.settings.language
+  const [cooldownMenuOpen, setCooldownMenuOpen] = useState(false)
+
   const profile = snap.profiles.find((p) => p.id === selectedProfileId) ?? null
   const rt = selectedProfileId ? snap.runtime[selectedProfileId] : undefined
   const zoom = profile?.zoomFactor ?? 1
   const url = rt?.currentUrl || profile?.lastUrl || snap.settings.baseUrl
-  const activeJob = snap.jobs.find((j) => ['sending', 'processing', 'needs_action', 'uncertain'].includes(j.status))
+  const dockOpen = snap.settings.assistDockOpen
 
   const doNav = (action: 'back' | 'forward' | 'reload' | 'home'): void => {
     void window.akunMuse.view.navigate(action)
@@ -46,11 +47,45 @@ export function TopControlStrip(): React.JSX.Element {
     void window.akunMuse.view.setZoom(next)
   }
 
-  const toggleKeepAwake = async (): Promise<void> => {
+  const toggleRendering = async (): Promise<void> => {
     if (!profile) return
-    const next = !(rt?.keepAwake ?? false)
-    await window.akunMuse.view.setKeepAwake(profile.id, next)
-    showToast(next ? 'Keep Awake diaktifkan untuk halaman ini' : 'Keep Awake dimatikan', 'info')
+    const next = !(rt?.isRendering ?? false)
+    await window.akunMuse.view.setRendering(profile.id, next, next ? (rt?.activeShotId ?? selectedShotId) : rt?.activeShotId)
+    showToast(
+      next
+        ? `“${profile.alias}” ditandai sedang render (tetap hidup saat pindah akun).`
+        : `Tanda render dimatikan untuk “${profile.alias}”.`,
+      'info'
+    )
+  }
+
+  const applyCooldown = async (minutes: number | null, switchToReady = false): Promise<void> => {
+    if (!profile) return
+    setCooldownMenuOpen(false)
+    const until = minutes ? Date.now() + minutes * 60_000 : null
+    await window.akunMuse.profiles.setCooldown(
+      profile.id,
+      until,
+      minutes ? `Limit (${minutes >= 60 ? `${minutes / 60} jam` : `${minutes}m`})` : null
+    )
+    if (switchToReady && minutes) {
+      const others = snap.profiles.filter((p) => p.id !== profile.id)
+      const nextAcc = pickBestAccountForShot(others, snap.runtime, null)
+      if (nextAcc) {
+        if (selectedShotId) {
+          await window.akunMuse.studio.launchShotInMuse({ shotId: selectedShotId, profileId: nextAcc.id })
+        } else {
+          await navigate('muse', { profileId: nextAcc.id })
+        }
+        return
+      }
+      showToast(`“${profile.alias}” masuk cooldown. Tidak ada akun siap lain.`, 'info')
+      return
+    }
+    showToast(
+      minutes ? `“${profile.alias}” ditandai cooldown ${minutes / 60} jam.` : `“${profile.alias}” kembali Siap.`,
+      'success'
+    )
   }
 
   const markAuthenticated = async (): Promise<void> => {
@@ -64,35 +99,51 @@ export function TopControlStrip(): React.JSX.Element {
 
   return (
     <div
-      className="flex shrink-0 items-center gap-1.5 border-b px-2.5"
+      className="relative z-20 flex shrink-0 items-center gap-1.5 border-b px-2.5"
       style={{ background: 'var(--surface)', borderColor: 'var(--border)', height: TOP_STRIP_HEIGHT }}
     >
+      {/* Toggle Studio Assist Dock */}
       <button
         type="button"
-        onClick={() => void navigate('dashboard')}
-        className="flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium hover:bg-[var(--card-hover)]"
+        onClick={() => void updateSettings({ assistDockOpen: !dockOpen })}
+        className="flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-semibold"
+        style={
+          dockOpen
+            ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
+            : { borderColor: 'var(--border)', color: 'var(--text-muted)' }
+        }
+        title="Tampilkan / sembunyikan Dock Studio"
+      >
+        <PanelLeft size={13} />
+        <span className="hidden lg:inline">Dock</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => void navigate('studio')}
+        className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium hover:bg-[var(--card-hover)]"
         style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
       >
-        <LayoutDashboard size={13} />
-        <span>{t(lang, 'backToDashboard')}</span>
+        <Clapperboard size={13} />
+        <span className="hidden xl:inline">Studio</span>
       </button>
 
       <div className="mx-0.5 h-4 w-px" style={{ background: 'var(--border)' }} />
 
-      <button type="button" aria-label="Kembali" title="Kembali" disabled={!rt?.canGoBack} onClick={() => doNav('back')} className={btn}>
+      <button type="button" aria-label="Kembali" disabled={!rt?.canGoBack} onClick={() => doNav('back')} className={btn}>
         <ArrowLeft size={14} />
       </button>
-      <button type="button" aria-label="Maju" title="Maju" disabled={!rt?.canGoForward} onClick={() => doNav('forward')} className={btn}>
+      <button type="button" aria-label="Maju" disabled={!rt?.canGoForward} onClick={() => doNav('forward')} className={btn}>
         <ArrowRight size={14} />
       </button>
-      <button type="button" aria-label={t(lang, 'reload')} title={t(lang, 'reload')} onClick={() => doNav('reload')} className={btn}>
+      <button type="button" aria-label="Muat ulang" onClick={() => doNav('reload')} className={btn}>
         <RotateCw size={14} className={rt?.pageState === 'loading' ? 'animate-pulse-dot' : ''} />
       </button>
-      <button type="button" aria-label={t(lang, 'home')} title={t(lang, 'home')} onClick={() => doNav('home')} className={btn}>
+      <button type="button" aria-label="Beranda" onClick={() => doNav('home')} className={btn}>
         <Home size={14} />
       </button>
 
-      {/* Identitas profil aktif + URL resmi */}
+      {/* Active Account & URL Bar */}
       <div
         className="mx-1 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full border px-2.5"
         style={{ background: 'var(--sidebar)', borderColor: 'var(--border)' }}
@@ -100,94 +151,106 @@ export function TopControlStrip(): React.JSX.Element {
         {profile && (
           <>
             <ProfileAvatar alias={profile.alias} color={profile.avatarColor} icon={profile.icon} size={18} />
-            <span className="max-w-[140px] shrink-0 truncate text-[12px] font-semibold" style={{ color: 'var(--text)' }}>
-              {profile.alias}
-            </span>
+            <span className="max-w-[120px] shrink-0 truncate text-[12px] font-semibold">{profile.alias}</span>
             <span className="h-3.5 w-px shrink-0" style={{ background: 'var(--border-strong)' }} />
           </>
         )}
         <Lock size={12} className="shrink-0" style={{ color: 'var(--online)' }} />
-        <span className="truncate text-[11.5px] tabular-nums" style={{ color: 'var(--text-muted)' }} title={url}>
+        <span className="truncate text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }} title={url}>
           {url}
         </span>
-        {rt && rt.protection.reasons.length > 0 && (
-          <span
-            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
-            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-            title={rt.protection.reasons.join(', ')}
-          >
-            <Shield size={10} /> Dilindungi
-          </span>
-        )}
       </div>
 
-      {/* Tandai Login cepat saat status belum terautentikasi */}
+      {/* Quick Tandai Login */}
       {profile && profile.authState !== 'authenticated' && (
         <button
           type="button"
           onClick={() => void markAuthenticated()}
-          className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold hover:bg-[var(--online-soft)]"
+          className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold"
           style={{ borderColor: 'var(--online)', background: 'var(--online-soft)', color: 'var(--online)' }}
-          title="Tandai akun ini sudah berhasil login di Muse"
         >
           <CheckCircle2 size={13} />
-          <span className="hidden lg:inline">Tandai Login</span>
+          <span>Tandai Login</span>
         </button>
       )}
 
-      {/* Catat Kuota cepat */}
+      {/* Sedang Render (Tahan Hidup) */}
       {profile && (
         <button
           type="button"
-          onClick={() => setModal({ type: 'record-observation', profileId: profile.id, quotaType: 'general' })}
-          className="flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-semibold hover:bg-[var(--card-hover)]"
-          style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
-          title="Catat pengamatan kuota umum atau video"
-        >
-          <Gauge size={13} />
-          <span className="hidden xl:inline">Catat Kuota</span>
-        </button>
-      )}
-
-      {/* Catat Giliran Video (VD-02) */}
-      {profile && (
-        <button
-          type="button"
-          onClick={() =>
-            activeJob
-              ? void navigate('activity', { tab: 'jobs' })
-              : setModal({ type: 'start-job', profileId: profile.id })
-          }
-          className="flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-semibold hover:bg-[var(--card-hover)]"
-          style={
-            activeJob
-              ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)', color: 'var(--accent)' }
-              : { borderColor: 'var(--border)', color: 'var(--text)' }
-          }
-          title={activeJob ? 'Satu giliran video sedang aktif — klik untuk meninjau' : t(lang, 'startVideoTurn')}
-        >
-          <Clapperboard size={13} />
-          <span className="hidden xl:inline">{activeJob ? 'Giliran Aktif' : 'Catat Video'}</span>
-        </button>
-      )}
-
-      {/* Keep Awake */}
-      {profile && (
-        <button
-          type="button"
-          aria-pressed={Boolean(rt?.keepAwake)}
-          title="Keep Awake: tahan halaman ini tetap hidup sampai dimatikan (tidak mencegah Windows tidur)"
-          onClick={() => void toggleKeepAwake()}
+          aria-pressed={Boolean(rt?.isRendering)}
+          onClick={() => void toggleRendering()}
           className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold"
           style={
-            rt?.keepAwake
-              ? { background: 'var(--warn-soft)', borderColor: 'var(--warn)', color: 'var(--warn)' }
-              : { background: 'var(--sidebar)', borderColor: 'var(--border)', color: 'var(--text-muted)' }
+            rt?.isRendering
+              ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
+              : { borderColor: 'var(--border)', color: 'var(--text-muted)' }
           }
+          title="Tandai akun sedang render video agar halaman tidak ditidurkan saat Anda pindah ke akun lain"
         >
-          <Moon size={12} />
-          <span className="hidden lg:inline">Keep Awake</span>
+          <Radio size={12} className={rt?.isRendering ? 'animate-pulse-dot' : ''} />
+          <span className="hidden lg:inline">{rt?.isRendering ? 'Render Aktif' : 'Tahan Render'}</span>
         </button>
+      )}
+
+      {/* Cooldown / Limit Dropdown */}
+      {profile && (
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setCooldownMenuOpen((o) => !o)}
+            className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold hover:bg-[var(--card-hover)]"
+            style={
+              profile.cooldownUntilUtc && profile.cooldownUntilUtc > Date.now()
+                ? { background: 'var(--warn-soft)', borderColor: 'var(--warn)', color: 'var(--warn)' }
+                : { borderColor: 'var(--border)', color: 'var(--text)' }
+            }
+          >
+            <Clock size={12} />
+            <span className="hidden lg:inline">Akun Limit</span>
+          </button>
+          {cooldownMenuOpen && (
+            <div
+              className="absolute right-0 mt-1.5 w-56 rounded-2xl border p-1.5 text-[12px]"
+              style={{ background: 'var(--surface)', borderColor: 'var(--border)', boxShadow: 'var(--shadow)' }}
+            >
+              <button
+                type="button"
+                onClick={() => void applyCooldown(180, true)}
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left font-semibold hover:bg-[var(--card-hover)]"
+                style={{ color: 'var(--accent)' }}
+              >
+                <span>Limit 3j &amp; Pindah Siap</span>
+                <ArrowRight size={13} />
+              </button>
+              <div className="my-1 h-px" style={{ background: 'var(--border)' }} />
+              {COOLDOWN_PRESETS_MINUTES.map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  onClick={() => void applyCooldown(mins, false)}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--card-hover)]"
+                >
+                  <span>Set Cooldown</span>
+                  <span className="font-semibold tabular-nums">{mins / 60} jam</span>
+                </button>
+              ))}
+              {profile.cooldownUntilUtc && profile.cooldownUntilUtc > Date.now() && (
+                <>
+                  <div className="my-1 h-px" style={{ background: 'var(--border)' }} />
+                  <button
+                    type="button"
+                    onClick={() => void applyCooldown(null, false)}
+                    className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left font-semibold hover:bg-[var(--online-soft)]"
+                    style={{ color: 'var(--online)' }}
+                  >
+                    Reset ke Siap Sekarang
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       {/* Zoom */}
@@ -201,9 +264,8 @@ export function TopControlStrip(): React.JSX.Element {
         <button
           type="button"
           onClick={() => void window.akunMuse.view.setZoom(1)}
-          className="min-w-[38px] text-center text-[11px] font-semibold tabular-nums"
+          className="min-w-[36px] text-center text-[10.5px] font-semibold tabular-nums"
           style={{ color: 'var(--text-muted)' }}
-          title="Reset ke 100%"
         >
           {Math.round(zoom * 100)}%
         </button>

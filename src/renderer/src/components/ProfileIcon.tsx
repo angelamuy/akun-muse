@@ -1,29 +1,28 @@
 import {
+  Bolt,
   Briefcase,
-  Camera,
-  Clapperboard,
   Film,
-  Layers,
+  Globe,
+  Palette,
   Sparkles,
-  Tv,
-  Video,
-  Wand2
+  Star,
+  User,
+  Video
 } from 'lucide-react'
-import { deriveAvatarText, type ProfileIconName } from '../../../shared/constants'
+import { deriveInitials, type ProfileIconName } from '../../../shared/constants'
 
 const ICON_MAP: Record<Exclude<ProfileIconName, 'initials'>, typeof Video> = {
-  video: Video,
-  film: Film,
   sparkles: Sparkles,
-  clapperboard: Clapperboard,
-  camera: Camera,
-  tv: Tv,
-  wand: Wand2,
-  layers: Layers,
-  briefcase: Briefcase
+  film: Film,
+  video: Video,
+  star: Star,
+  bolt: Bolt,
+  palette: Palette,
+  globe: Globe,
+  briefcase: Briefcase,
+  user: User
 }
 
-/** AK-06: Avatar berwarna dengan inisial atau ikon khusus per profil. */
 export function ProfileAvatar({
   alias,
   color,
@@ -49,7 +48,7 @@ export function ProfileAvatar({
       }}
       aria-hidden="true"
     >
-      {Icon ? <Icon size={Math.round(size * 0.52)} strokeWidth={2.2} /> : deriveAvatarText(alias)}
+      {Icon ? <Icon size={Math.round(size * 0.52)} strokeWidth={2.2} /> : deriveInitials(alias)}
     </span>
   )
 }
