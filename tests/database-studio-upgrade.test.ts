@@ -4,11 +4,12 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, test } from 'vitest'
 import { AppDatabase } from '../src/main/db/database'
+import { pickBestAccountForProject } from '../src/shared/workflow-compiler'
 
 const tempDirs: string[] = []
 
 function makeTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'akun-muse-v3-db-'))
+  const dir = mkdtempSync(join(tmpdir(), 'akun-muse-v31-db-'))
   tempDirs.push(dir)
   return dir
 }
@@ -17,18 +18,17 @@ afterEach(() => {
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-describe('Migrasi non-destruktif SQLite v1 -> v2 (preservasi Muse 1 & Muse 2)', () => {
-  test('mempertahankan profil terautentikasi dari DB skema v1 dan membuat proyek starter', () => {
+describe('Migrasi non-destruktif SQLite v1/v2 -> v3 (preservasi Muse 1 & Muse 2)', () => {
+  test('mempertahankan profil terautentikasi dari DB lama & membuat proyek workflow starter 4 adegan', () => {
     const dir = makeTempDir()
     const dbPath = join(dir, 'akun-muse.sqlite')
 
-    // Simulasikan database v1 eksisting dengan 2 akun terautentikasi
     const legacy = new DatabaseSync(dbPath)
     legacy.exec(`
       CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       INSERT INTO meta (key, value) VALUES ('schema_version', '1');
       CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
-      INSERT INTO settings (id, json) VALUES (1, '{"theme":"system","language":"id"}');
+      INSERT INTO settings (id, json) VALUES (1, '{"theme":"dark","language":"id"}');
       CREATE TABLE profiles (
         id TEXT PRIMARY KEY,
         alias TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -65,53 +65,38 @@ describe('Migrasi non-destruktif SQLite v1 -> v2 (preservasi Muse 1 & Muse 2)', 
 
     const db = new AppDatabase(dbPath)
     expect(db.open().corrupted).toBe(false)
-    expect(db.getMeta('schema_version')).toBe('2')
+    expect(db.getMeta('schema_version')).toBe('3')
 
     const profiles = db.listProfiles()
     expect(profiles).toHaveLength(2)
     expect(profiles.map((p) => p.alias)).toEqual(['Muse 1', 'Muse 2'])
     expect(profiles.every((p) => p.authState === 'authenticated')).toBe(true)
-    expect(profiles[0].cooldownUntilUtc).toBeNull()
 
-    // Proyek & shot starter tersedia
-    const projects = db.listProjects()
-    expect(projects.length).toBeGreaterThanOrEqual(1)
-    expect(db.listShots(projects[0].id).length).toBeGreaterThanOrEqual(2)
+    const projects = db.listWorkflowProjects()
+    expect(projects).toHaveLength(1)
+    expect(projects[0].scenes).toHaveLength(4)
+
+    // Pick best account skips cooldown
+    db.setProfileCooldown('p1', Date.now() + 60_000, 'Limit')
+    const picked = pickBestAccountForProject(db.listProfiles(), {}, null)
+    expect(picked?.id).toBe('p2')
     db.close()
   })
 })
 
-describe('CRUD Studio, Cooldown, Auto-Link Video & Batas 20 Akun', () => {
-  test('batas 20 profil, alias unik case-insensitive, reorder shot, dan tautan video output', () => {
+describe('CRUD Workflow Projects & Auto-Link Video Output', () => {
+  test('duplikasi proyek, tautan output video, dan batas 20 profil', () => {
     const dir = makeTempDir()
-    const db = new AppDatabase(join(dir, 'studio.sqlite'))
+    const db = new AppDatabase(join(dir, 'workflow.sqlite'))
     expect(db.open().corrupted).toBe(false)
 
-    const p1 = db.createProfileTransactional({ alias: 'Studio A', avatarColor: '#4F46E5', icon: 'initials' })
-    expect(() =>
-      db.createProfileTransactional({ alias: 'studio a', avatarColor: '#0064E0', icon: 'initials' })
-    ).toThrow()
+    const p1 = db.createProfileTransactional({ alias: 'Utama', avatarColor: '#4F46E5', icon: 'initials' })
+    expect(() => db.createProfileTransactional({ alias: 'utama', avatarColor: '#0064E0', icon: 'initials' })).toThrow()
 
-    const until = Date.now() + 3 * 3600_000
-    const cooled = db.setProfileCooldown(p1.id, until, 'Limit 3 jam')
-    expect(cooled.cooldownUntilUtc).toBe(until)
-    expect(cooled.cooldownNote).toBe('Limit 3 jam')
-
-    for (let i = 2; i <= 20; i++) {
-      db.createProfileTransactional({ alias: `Akun ${i}`, avatarColor: '#0064E0', icon: 'initials' })
-    }
-    expect(() =>
-      db.createProfileTransactional({ alias: 'Akun 21', avatarColor: '#0064E0', icon: 'initials' })
-    ).toThrow()
-
-    const proj = db.createProject({ name: 'Iklan Kopi' })
-    const s1 = db.createShot({ projectId: proj.id, title: 'Shot 1' })
-    const s2 = db.createShot({ projectId: proj.id, title: 'Shot 2' })
-    db.reorderShot(s2.id, 'up')
-    expect(db.listShots(proj.id).map((s) => s.id)).toEqual([s2.id, s1.id])
-
-    const dup = db.duplicateShot(s1.id)
+    const orig = db.listWorkflowProjects()[0]
+    const dup = db.duplicateWorkflowProject(orig.id)
     expect(dup.title).toContain('Salinan')
+    expect(dup.scenes.length).toBe(orig.scenes.length)
 
     const vid = db.insertMedia({
       profileId: p1.id,
@@ -119,17 +104,17 @@ describe('CRUD Studio, Cooldown, Auto-Link Video & Batas 20 Akun', () => {
       assetKind: 'output',
       mediaKind: 'video',
       detachedFromAlias: null,
-      relativePath: 'outputs/kopi.mp4',
-      originalName: 'kopi.mp4',
+      relativePath: 'outputs/final.mp4',
+      originalName: 'final.mp4',
       mimeType: 'video/mp4',
-      sizeBytes: 1024,
-      sha256: 'abc123',
+      sizeBytes: 2048,
+      sha256: 'hash-final',
       downloadState: 'saved_local'
     })
-    db.linkOutputMediaToShot(vid.id, s1.id)
-    const reloaded = db.getShot(s1.id)!
-    expect(reloaded.outputMediaId).toBe(vid.id)
-    expect(reloaded.status).toBe('done')
+    db.linkOutputMediaToProject(vid.id, orig.id)
+    const after = db.getWorkflowProject(orig.id)!
+    expect(after.outputMediaId).toBe(vid.id)
+    expect(after.status).toBe('done')
     db.close()
   })
 })

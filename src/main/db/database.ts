@@ -8,15 +8,15 @@ import {
   SCHEMA_VERSION,
   clampZoom,
   type AspectRatio,
-  type ProfileIconName,
-  type ShotDuration
+  type ProfileIconName
 } from '../../shared/constants'
+import type { AudioMode } from '../../shared/cinema-catalog'
 import {
-  STARTER_TEMPLATES,
-  createDefaultShotSpec,
-  type ShotSpec
-} from '../../shared/cinema-catalog'
-import { compileMusePrompt } from '../../shared/cinema-compiler'
+  WORKFLOW_TEMPLATES,
+  createBlankScene,
+  createDefaultVisualStyle,
+  instantiateTemplateScenes
+} from '../../shared/workflow-templates'
 import { createDefaultSettings, storedSettingsSchema } from '../../shared/schemas'
 import type {
   AppSettings,
@@ -26,11 +26,15 @@ import type {
   DownloadState,
   MediaItem,
   MediaKind,
+  ProductionPackage,
   ProfileRecord,
-  ResolvedRefInput,
-  ShotStatus,
-  StudioProject,
-  StudioShot
+  ProjectReferenceAsset,
+  ProjectStatus,
+  VisualStyleSpec,
+  WorkflowProject,
+  WorkflowProjectPatch,
+  WorkflowScene,
+  WorkflowStep
 } from '../../shared/types'
 
 export interface WindowStateRow {
@@ -49,9 +53,9 @@ export interface OpenDbResult {
 }
 
 /**
- * Database lokal Akun Muse v3.0 (SQLite WAL bawaan Node 24 / Electron 45).
- * Mendukung migrasi non-destruktif dari `SCHEMA_VERSION = 1` ke `SCHEMA_VERSION = 2`
- * tanpa menghapus profil maupun sesi login yang sudah ada (`Muse 1`, `Muse 2`, dll.).
+ * Database lokal Akun Muse v3.1 (SQLite WAL bawaan Node 24 / Electron 45).
+ * Migrasi non-destruktif v1 / v2 -> v3:
+ * Seluruh profil login (`Muse 1`, `Muse 2`, dll.) tetap 100% utuh.
  */
 export class AppDatabase {
   readonly dbPath: string
@@ -89,7 +93,7 @@ export class AppDatabase {
     this.db.exec('PRAGMA foreign_keys = ON;')
     this.db.exec('PRAGMA synchronous = NORMAL;')
     this.migrate()
-    this.ensureStarterProject()
+    this.ensureStarterWorkflow()
     return { corrupted: false, reason: null }
   }
 
@@ -179,32 +183,39 @@ export class AppDatabase {
         created_at_utc INTEGER NOT NULL
       );
 
-      CREATE TABLE IF NOT EXISTS studio_projects (
+      CREATE TABLE IF NOT EXISTS workflow_projects (
         id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        description TEXT NOT NULL DEFAULT '',
-        default_aspect_ratio TEXT NOT NULL DEFAULT '16:9',
-        default_duration_sec INTEGER NOT NULL DEFAULT 10,
+        title TEXT NOT NULL,
+        story_summary TEXT NOT NULL DEFAULT '',
+        template_id TEXT,
+        aspect_ratio TEXT NOT NULL DEFAULT '16:9',
+        audio_mode TEXT NOT NULL DEFAULT 'synced_foley',
+        visual_style_json TEXT NOT NULL,
+        scenes_json TEXT NOT NULL,
+        references_json TEXT NOT NULL DEFAULT '[]',
+        custom_handoff_prompt TEXT,
+        current_step INTEGER NOT NULL DEFAULT 1,
+        last_package_id TEXT,
+        assigned_profile_id TEXT,
+        output_media_id TEXT,
+        status TEXT NOT NULL DEFAULT 'editing',
         created_at_utc INTEGER NOT NULL,
         updated_at_utc INTEGER NOT NULL
       );
 
-      CREATE TABLE IF NOT EXISTS studio_shots (
+      CREATE TABLE IF NOT EXISTS workflow_packages (
         id TEXT PRIMARY KEY,
-        project_id TEXT NOT NULL REFERENCES studio_projects(id) ON DELETE CASCADE,
-        order_index INTEGER NOT NULL DEFAULT 0,
-        title TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'draft',
-        spec_json TEXT NOT NULL,
-        compiled_prompt TEXT NOT NULL,
-        custom_prompt_override TEXT,
-        assigned_profile_id TEXT,
-        output_media_id TEXT,
-        created_at_utc INTEGER NOT NULL,
-        updated_at_utc INTEGER NOT NULL
+        project_id TEXT NOT NULL,
+        project_title TEXT NOT NULL,
+        folder_path TEXT NOT NULL,
+        zip_path TEXT NOT NULL,
+        zip_name TEXT NOT NULL,
+        zip_size_bytes INTEGER NOT NULL,
+        scene_count INTEGER NOT NULL,
+        asset_count INTEGER NOT NULL,
+        total_duration_sec INTEGER NOT NULL,
+        created_at_utc INTEGER NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS idx_shots_project_order
-        ON studio_shots(project_id, order_index ASC);
 
       CREATE TABLE IF NOT EXISTS backups (
         id TEXT PRIMARY KEY,
@@ -220,7 +231,7 @@ export class AppDatabase {
       );
     `)
 
-    // Migrasi non-destruktif dari SCHEMA_VERSION = 1 -> 2
+    // Migrasi kolom non-destruktif dari skema lama (v1 / v2 -> v3)
     if (!this.hasColumn('profiles', 'cooldown_until')) {
       db.exec('ALTER TABLE profiles ADD COLUMN cooldown_until INTEGER;')
     }
@@ -245,28 +256,13 @@ export class AppDatabase {
     }
   }
 
-  private ensureStarterProject(): void {
-    const countRow = this.conn().prepare('SELECT COUNT(*) AS c FROM studio_projects').get() as { c: number }
+  private ensureStarterWorkflow(): void {
+    const countRow = this.conn().prepare('SELECT COUNT(*) AS c FROM workflow_projects').get() as { c: number }
     if (countRow.c > 0) return
 
-    const project = this.createProject({
-      name: 'Kampanye Sinematik Muse',
-      description: 'Proyek pembuka untuk mencoba kontrol kamera, lensa, dan alur Shot → Muse.',
-      defaultAspectRatio: '16:9',
-      defaultDurationSec: 10
-    })
-
-    const tpl1 = STARTER_TEMPLATES[0]
-    const tpl2 = STARTER_TEMPLATES[1]
-    this.createShot({
-      projectId: project.id,
-      title: 'Shot 01 · Hero Produk Makro',
-      spec: tpl1.spec
-    })
-    this.createShot({
-      projectId: project.id,
-      title: 'Shot 02 · Establishing Sci-Fi 21:9',
-      spec: tpl2.spec
+    this.createWorkflowProject({
+      title: 'Iklan Produk Sinematik (Alur 100%)',
+      templateId: WORKFLOW_TEMPLATES[0].id
     })
   }
 
@@ -378,9 +374,7 @@ export class AppDatabase {
     sourceLegacyId?: string | null
   }): ProfileRecord {
     const trimmed = input.alias.trim()
-    if (trimmed.length < 1 || trimmed.length > 50) {
-      throw new Error('Alias profil wajib 1–50 karakter')
-    }
+    if (trimmed.length < 1 || trimmed.length > 50) throw new Error('Alias profil wajib 1–50 karakter')
     const db = this.conn()
     const now = Date.now()
     db.exec('BEGIN IMMEDIATE;')
@@ -394,16 +388,10 @@ export class AppDatabase {
           return this.mapProfile(dupLegacy)
         }
       }
-
       const countRow = db.prepare('SELECT COUNT(*) AS c FROM profiles').get() as { c: number }
-      if (countRow.c >= MAX_PROFILES) {
-        throw new Error(`Batas maksimal ${MAX_PROFILES} akun telah tercapai`)
-      }
-
+      if (countRow.c >= MAX_PROFILES) throw new Error(`Batas maksimal ${MAX_PROFILES} akun telah tercapai`)
       const dupAlias = db.prepare('SELECT id FROM profiles WHERE alias = ? COLLATE NOCASE').get(trimmed)
-      if (dupAlias) {
-        throw new Error(`Alias “${trimmed}” sudah dipakai`)
-      }
+      if (dupAlias) throw new Error(`Alias “${trimmed}” sudah dipakai`)
 
       const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), -1) AS m FROM profiles').get() as { m: number }
       const id = randomUUID()
@@ -440,7 +428,6 @@ export class AppDatabase {
   ): ProfileRecord {
     const existing = this.getProfile(id)
     if (!existing) throw new Error('Profil tidak ditemukan')
-
     const nextAlias = patch.alias !== undefined ? patch.alias.trim() : existing.alias
     if (nextAlias.length < 1 || nextAlias.length > 50) throw new Error('Alias profil wajib 1–50 karakter')
     if (nextAlias.toLowerCase() !== existing.alias.toLowerCase()) {
@@ -449,7 +436,6 @@ export class AppDatabase {
         .get(nextAlias, id)
       if (dup) throw new Error(`Alias “${nextAlias}” sudah dipakai`)
     }
-
     const now = Date.now()
     this.conn()
       .prepare(
@@ -506,7 +492,7 @@ export class AppDatabase {
           id
         )
       }
-      db.prepare('UPDATE studio_shots SET assigned_profile_id = NULL WHERE assigned_profile_id = ?').run(id)
+      db.prepare('UPDATE workflow_projects SET assigned_profile_id = NULL WHERE assigned_profile_id = ?').run(id)
       db.prepare('DELETE FROM profiles WHERE id = ?').run(id)
       db.exec('COMMIT;')
     } catch (err) {
@@ -516,245 +502,227 @@ export class AppDatabase {
   }
 
   // -------------------------------------------------------------------------
-  // Cinema Studio Projects & Shots
+  // Workflow Projects & Production ZIP Packages
   // -------------------------------------------------------------------------
 
-  private mapProject(row: Record<string, unknown>): StudioProject {
-    return {
-      id: String(row.id),
-      name: String(row.name),
-      description: String(row.description ?? ''),
-      defaultAspectRatio: String(row.default_aspect_ratio) as AspectRatio,
-      defaultDurationSec: Number(row.default_duration_sec) as ShotDuration,
-      createdAtUtc: Number(row.created_at_utc),
-      updatedAtUtc: Number(row.updated_at_utc)
-    }
-  }
-
-  private resolveRefsForSpec(spec: ShotSpec): ResolvedRefInput[] {
-    const refs: ResolvedRefInput[] = []
-    for (const r of spec.references) {
-      const m = this.getMediaById(r.mediaId)
-      if (!m) continue
-      const kind: 'image' | 'video' | 'audio' =
-        m.mediaKind === 'video' ? 'video' : m.mediaKind === 'audio' ? 'audio' : 'image'
-      refs.push({
-        mediaId: m.id,
-        fileName: m.originalName,
-        kind,
-        role: r.role
-      })
-    }
-    return refs
-  }
-
-  private mapShot(row: Record<string, unknown>): StudioShot {
-    let spec: ShotSpec
+  private mapWorkflowProject(row: Record<string, unknown>): WorkflowProject {
+    let visualStyle: VisualStyleSpec
+    let scenes: WorkflowScene[]
+    let references: ProjectReferenceAsset[]
     try {
-      spec = { ...createDefaultShotSpec(), ...(JSON.parse(String(row.spec_json)) as Partial<ShotSpec>) }
+      visualStyle = {
+        ...createDefaultVisualStyle(),
+        ...(JSON.parse(String(row.visual_style_json)) as Partial<VisualStyleSpec>)
+      }
     } catch {
-      spec = createDefaultShotSpec()
+      visualStyle = createDefaultVisualStyle()
     }
+    try {
+      scenes = JSON.parse(String(row.scenes_json)) as WorkflowScene[]
+    } catch {
+      scenes = [createBlankScene(0, 'opening', 8)]
+    }
+    try {
+      references = JSON.parse(String(row.references_json)) as ProjectReferenceAsset[]
+    } catch {
+      references = []
+    }
+    const stepNum = Math.min(5, Math.max(1, Number(row.current_step ?? 1))) as WorkflowStep
     return {
       id: String(row.id),
-      projectId: String(row.project_id),
-      orderIndex: Number(row.order_index),
       title: String(row.title),
-      status: String(row.status) as ShotStatus,
-      spec,
-      compiledPrompt: String(row.compiled_prompt),
-      customPromptOverride: row.custom_prompt_override === null ? null : String(row.custom_prompt_override),
+      storySummary: String(row.story_summary ?? ''),
+      templateId: row.template_id === null ? null : String(row.template_id),
+      aspectRatio: String(row.aspect_ratio) as AspectRatio,
+      audioMode: String(row.audio_mode) as AudioMode,
+      visualStyle,
+      scenes,
+      references,
+      customHandoffPrompt: row.custom_handoff_prompt === null ? null : String(row.custom_handoff_prompt),
+      currentStep: stepNum,
+      lastPackageId: row.last_package_id === null ? null : String(row.last_package_id),
       assignedProfileId: row.assigned_profile_id === null ? null : String(row.assigned_profile_id),
       outputMediaId: row.output_media_id === null ? null : String(row.output_media_id),
+      status: String(row.status) as ProjectStatus,
       createdAtUtc: Number(row.created_at_utc),
       updatedAtUtc: Number(row.updated_at_utc)
     }
   }
 
-  listProjects(): StudioProject[] {
+  listWorkflowProjects(): WorkflowProject[] {
     const rows = this.conn()
-      .prepare('SELECT * FROM studio_projects ORDER BY updated_at_utc DESC, created_at_utc DESC')
+      .prepare('SELECT * FROM workflow_projects ORDER BY updated_at_utc DESC, created_at_utc DESC')
       .all() as Array<Record<string, unknown>>
-    return rows.map((r) => this.mapProject(r))
+    return rows.map((r) => this.mapWorkflowProject(r))
   }
 
-  getProject(id: string): StudioProject | null {
-    const row = this.conn().prepare('SELECT * FROM studio_projects WHERE id = ?').get(id) as
+  getWorkflowProject(id: string): WorkflowProject | null {
+    const row = this.conn().prepare('SELECT * FROM workflow_projects WHERE id = ?').get(id) as
       | Record<string, unknown>
       | undefined
-    return row ? this.mapProject(row) : null
+    return row ? this.mapWorkflowProject(row) : null
   }
 
-  createProject(input: {
-    name: string
-    description?: string
-    defaultAspectRatio?: AspectRatio
-    defaultDurationSec?: ShotDuration
-  }): StudioProject {
+  createWorkflowProject(input: { title: string; templateId?: string | null }): WorkflowProject {
+    const tpl = input.templateId
+      ? WORKFLOW_TEMPLATES.find((t) => t.id === input.templateId)
+      : WORKFLOW_TEMPLATES[0]
+
+    const visualStyle = tpl ? { ...tpl.visualStyle, atmosphere: [...tpl.visualStyle.atmosphere] } : createDefaultVisualStyle()
+    const scenes = tpl ? instantiateTemplateScenes(tpl) : [createBlankScene(0, 'opening', 5), createBlankScene(1, 'buildup', 10), createBlankScene(2, 'closing', 5)]
     const id = randomUUID()
     const now = Date.now()
     this.conn()
       .prepare(
-        `INSERT INTO studio_projects (id, name, description, default_aspect_ratio, default_duration_sec, created_at_utc, updated_at_utc)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO workflow_projects (
+          id, title, story_summary, template_id, aspect_ratio, audio_mode,
+          visual_style_json, scenes_json, references_json, custom_handoff_prompt,
+          current_step, last_package_id, assigned_profile_id, output_media_id, status,
+          created_at_utc, updated_at_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, 1, NULL, NULL, NULL, 'editing', ?, ?)`
       )
       .run(
         id,
-        input.name.trim(),
-        input.description ?? '',
-        input.defaultAspectRatio ?? '16:9',
-        input.defaultDurationSec ?? 10,
+        input.title.trim() || 'Proyek Video Baru',
+        tpl?.storySummary ?? '',
+        tpl?.id ?? null,
+        tpl?.aspectRatio ?? '16:9',
+        tpl?.audioMode ?? 'synced_foley',
+        JSON.stringify(visualStyle),
+        JSON.stringify(scenes),
         now,
         now
       )
-    return this.getProject(id)!
+    return this.getWorkflowProject(id)!
   }
 
-  updateProject(
-    id: string,
-    patch: Partial<Pick<StudioProject, 'name' | 'description' | 'defaultAspectRatio' | 'defaultDurationSec'>>
-  ): StudioProject {
-    const existing = this.getProject(id)
+  updateWorkflowProject(id: string, patch: WorkflowProjectPatch): WorkflowProject {
+    const existing = this.getWorkflowProject(id)
     if (!existing) throw new Error('Proyek tidak ditemukan')
     const now = Date.now()
     this.conn()
       .prepare(
-        `UPDATE studio_projects
-         SET name=?, description=?, default_aspect_ratio=?, default_duration_sec=?, updated_at_utc=?
-         WHERE id=?`
-      )
-      .run(
-        patch.name !== undefined ? patch.name.trim() : existing.name,
-        patch.description ?? existing.description,
-        patch.defaultAspectRatio ?? existing.defaultAspectRatio,
-        patch.defaultDurationSec ?? existing.defaultDurationSec,
-        now,
-        id
-      )
-    return this.getProject(id)!
-  }
-
-  deleteProject(id: string): void {
-    this.conn().prepare('DELETE FROM studio_projects WHERE id = ?').run(id)
-  }
-
-  listShots(projectId?: string): StudioShot[] {
-    const rows = projectId
-      ? (this.conn()
-          .prepare('SELECT * FROM studio_shots WHERE project_id = ? ORDER BY order_index ASC, created_at_utc ASC')
-          .all(projectId) as Array<Record<string, unknown>>)
-      : (this.conn()
-          .prepare('SELECT * FROM studio_shots ORDER BY project_id ASC, order_index ASC, created_at_utc ASC')
-          .all() as Array<Record<string, unknown>>)
-    return rows.map((r) => this.mapShot(r))
-  }
-
-  getShot(id: string): StudioShot | null {
-    const row = this.conn().prepare('SELECT * FROM studio_shots WHERE id = ?').get(id) as
-      | Record<string, unknown>
-      | undefined
-    return row ? this.mapShot(row) : null
-  }
-
-  createShot(input: { projectId: string; title: string; spec?: ShotSpec }): StudioShot {
-    const project = this.getProject(input.projectId)
-    if (!project) throw new Error('Proyek tidak ditemukan')
-    const spec: ShotSpec = input.spec ?? {
-      ...createDefaultShotSpec(),
-      aspectRatio: project.defaultAspectRatio,
-      durationSec: project.defaultDurationSec
-    }
-    const compiled = compileMusePrompt(spec, this.resolveRefsForSpec(spec))
-    const maxOrder = this.conn()
-      .prepare('SELECT COALESCE(MAX(order_index), -1) AS m FROM studio_shots WHERE project_id = ?')
-      .get(input.projectId) as { m: number }
-    const id = randomUUID()
-    const now = Date.now()
-    this.conn()
-      .prepare(
-        `INSERT INTO studio_shots (
-          id, project_id, order_index, title, status, spec_json, compiled_prompt,
-          custom_prompt_override, assigned_profile_id, output_media_id, created_at_utc, updated_at_utc
-        ) VALUES (?, ?, ?, ?, 'draft', ?, ?, NULL, NULL, NULL, ?, ?)`
-      )
-      .run(id, input.projectId, maxOrder.m + 1, input.title.trim(), JSON.stringify(spec), compiled.prompt, now, now)
-    this.conn().prepare('UPDATE studio_projects SET updated_at_utc=? WHERE id=?').run(now, input.projectId)
-    return this.getShot(id)!
-  }
-
-  updateShot(
-    id: string,
-    patch: Partial<Pick<StudioShot, 'title' | 'status' | 'spec' | 'customPromptOverride' | 'assignedProfileId' | 'outputMediaId'>>
-  ): StudioShot {
-    const existing = this.getShot(id)
-    if (!existing) throw new Error('Shot tidak ditemukan')
-    const nextSpec = patch.spec ?? existing.spec
-    const compiled = compileMusePrompt(nextSpec, this.resolveRefsForSpec(nextSpec))
-    const now = Date.now()
-    this.conn()
-      .prepare(
-        `UPDATE studio_shots
-         SET title=?, status=?, spec_json=?, compiled_prompt=?, custom_prompt_override=?,
-             assigned_profile_id=?, output_media_id=?, updated_at_utc=?
+        `UPDATE workflow_projects
+         SET title=?, story_summary=?, template_id=?, aspect_ratio=?, audio_mode=?,
+             visual_style_json=?, scenes_json=?, references_json=?, custom_handoff_prompt=?,
+             current_step=?, last_package_id=?, assigned_profile_id=?, output_media_id=?, status=?,
+             updated_at_utc=?
          WHERE id=?`
       )
       .run(
         patch.title !== undefined ? patch.title.trim() : existing.title,
-        patch.status ?? existing.status,
-        JSON.stringify(nextSpec),
-        compiled.prompt,
-        patch.customPromptOverride !== undefined ? patch.customPromptOverride : existing.customPromptOverride,
+        patch.storySummary ?? existing.storySummary,
+        patch.templateId !== undefined ? patch.templateId : existing.templateId,
+        patch.aspectRatio ?? existing.aspectRatio,
+        patch.audioMode ?? existing.audioMode,
+        JSON.stringify(patch.visualStyle ?? existing.visualStyle),
+        JSON.stringify(patch.scenes ?? existing.scenes),
+        JSON.stringify(patch.references ?? existing.references),
+        patch.customHandoffPrompt !== undefined ? patch.customHandoffPrompt : existing.customHandoffPrompt,
+        patch.currentStep ?? existing.currentStep,
+        patch.lastPackageId !== undefined ? patch.lastPackageId : existing.lastPackageId,
         patch.assignedProfileId !== undefined ? patch.assignedProfileId : existing.assignedProfileId,
         patch.outputMediaId !== undefined ? patch.outputMediaId : existing.outputMediaId,
+        patch.status ?? existing.status,
         now,
         id
       )
-    this.conn().prepare('UPDATE studio_projects SET updated_at_utc=? WHERE id=?').run(now, existing.projectId)
-    return this.getShot(id)!
+    return this.getWorkflowProject(id)!
   }
 
-  duplicateShot(id: string): StudioShot {
-    const existing = this.getShot(id)
-    if (!existing) throw new Error('Shot tidak ditemukan')
-    return this.createShot({
-      projectId: existing.projectId,
+  duplicateWorkflowProject(id: string): WorkflowProject {
+    const existing = this.getWorkflowProject(id)
+    if (!existing) throw new Error('Proyek tidak ditemukan')
+    const created = this.createWorkflowProject({
       title: `${existing.title} (Salinan)`.slice(0, 80),
-      spec: existing.spec
+      templateId: existing.templateId
+    })
+    return this.updateWorkflowProject(created.id, {
+      storySummary: existing.storySummary,
+      aspectRatio: existing.aspectRatio,
+      audioMode: existing.audioMode,
+      visualStyle: existing.visualStyle,
+      scenes: existing.scenes,
+      references: existing.references,
+      customHandoffPrompt: existing.customHandoffPrompt,
+      currentStep: 1
     })
   }
 
-  reorderShot(shotId: string, direction: 'up' | 'down'): void {
-    const target = this.getShot(shotId)
-    if (!target) return
-    const list = this.listShots(target.projectId)
-    const idx = list.findIndex((s) => s.id === shotId)
-    if (idx < 0) return
-    const swapIdx = direction === 'up' ? idx - 1 : idx + 1
-    if (swapIdx < 0 || swapIdx >= list.length) return
-    const db = this.conn()
-    db.exec('BEGIN IMMEDIATE;')
-    try {
-      const a = list[idx]
-      const b = list[swapIdx]
-      db.prepare('UPDATE studio_shots SET order_index=? WHERE id=?').run(swapIdx, a.id)
-      db.prepare('UPDATE studio_shots SET order_index=? WHERE id=?').run(idx, b.id)
-      db.exec('COMMIT;')
-    } catch (err) {
-      db.exec('ROLLBACK;')
-      throw err
+  deleteWorkflowProject(id: string): void {
+    this.conn().prepare('DELETE FROM workflow_projects WHERE id = ?').run(id)
+  }
+
+  linkOutputMediaToProject(mediaId: string, projectId: string): void {
+    const now = Date.now()
+    this.conn().prepare('UPDATE media SET shot_id=? WHERE id=?').run(projectId, mediaId)
+    this.conn()
+      .prepare("UPDATE workflow_projects SET output_media_id=?, status='done', updated_at_utc=? WHERE id=?")
+      .run(mediaId, now, projectId)
+  }
+
+  private mapPackage(row: Record<string, unknown>): ProductionPackage {
+    return {
+      id: String(row.id),
+      projectId: String(row.project_id),
+      projectTitle: String(row.project_title),
+      folderPath: String(row.folder_path),
+      zipPath: String(row.zip_path),
+      zipName: String(row.zip_name),
+      zipSizeBytes: Number(row.zip_size_bytes),
+      sceneCount: Number(row.scene_count),
+      assetCount: Number(row.asset_count),
+      totalDurationSec: Number(row.total_duration_sec),
+      createdAtUtc: Number(row.created_at_utc)
     }
   }
 
-  deleteShot(id: string): void {
-    this.conn().prepare('DELETE FROM studio_shots WHERE id = ?').run(id)
+  listPackages(): ProductionPackage[] {
+    const rows = this.conn()
+      .prepare('SELECT * FROM workflow_packages ORDER BY created_at_utc DESC')
+      .all() as Array<Record<string, unknown>>
+    return rows.map((r) => ({ ...this.mapPackage(r), existsOnDisk: existsSync(String(r.zip_path)) }))
   }
 
-  linkOutputMediaToShot(mediaId: string, shotId: string): void {
+  getPackage(id: string): ProductionPackage | null {
+    const row = this.conn().prepare('SELECT * FROM workflow_packages WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined
+    return row ? { ...this.mapPackage(row), existsOnDisk: existsSync(String(row.zip_path)) } : null
+  }
+
+  insertPackage(input: Omit<ProductionPackage, 'id' | 'existsOnDisk' | 'createdAtUtc'>): ProductionPackage {
+    const id = randomUUID()
     const now = Date.now()
-    this.conn().prepare('UPDATE media SET shot_id=? WHERE id=?').run(shotId, mediaId)
     this.conn()
-      .prepare("UPDATE studio_shots SET output_media_id=?, status='done', updated_at_utc=? WHERE id=?")
-      .run(mediaId, now, shotId)
+      .prepare(
+        `INSERT INTO workflow_packages (
+          id, project_id, project_title, folder_path, zip_path, zip_name,
+          zip_size_bytes, scene_count, asset_count, total_duration_sec, created_at_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.projectId,
+        input.projectTitle,
+        input.folderPath,
+        input.zipPath,
+        input.zipName,
+        input.zipSizeBytes,
+        input.sceneCount,
+        input.assetCount,
+        input.totalDurationSec,
+        now
+      )
+    return this.getPackage(id)!
+  }
+
+  deletePackageRecord(id: string): ProductionPackage | null {
+    const existing = this.getPackage(id)
+    if (!existing) return null
+    this.conn().prepare('UPDATE workflow_projects SET last_package_id = NULL WHERE last_package_id = ?').run(id)
+    this.conn().prepare('DELETE FROM workflow_packages WHERE id = ?').run(id)
+    return existing
   }
 
   // -------------------------------------------------------------------------
@@ -833,7 +801,7 @@ export class AppDatabase {
   deleteMediaRecord(mediaId: string): MediaItem | null {
     const existing = this.getMediaById(mediaId)
     if (!existing) return null
-    this.conn().prepare('UPDATE studio_shots SET output_media_id = NULL WHERE output_media_id = ?').run(mediaId)
+    this.conn().prepare('UPDATE workflow_projects SET output_media_id = NULL WHERE output_media_id = ?').run(mediaId)
     this.conn().prepare('DELETE FROM media WHERE id = ?').run(mediaId)
     return existing
   }
@@ -890,8 +858,7 @@ export class AppDatabase {
       exportedAtUtc: Date.now(),
       settings: this.getSettings(),
       profiles: this.conn().prepare('SELECT * FROM profiles').all(),
-      studio_projects: this.conn().prepare('SELECT * FROM studio_projects').all(),
-      studio_shots: this.conn().prepare('SELECT * FROM studio_shots').all(),
+      workflow_projects: this.conn().prepare('SELECT * FROM workflow_projects').all(),
       media: this.conn().prepare('SELECT * FROM media').all()
     }
   }
@@ -942,51 +909,38 @@ export class AppDatabase {
         }
       }
 
-      if (opts.studio) {
-        if (Array.isArray(payload.studio_projects)) {
-          const pStmt = db.prepare(
-            `INSERT INTO studio_projects (id, name, description, default_aspect_ratio, default_duration_sec, created_at_utc, updated_at_utc)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description,
-               default_aspect_ratio=excluded.default_aspect_ratio, default_duration_sec=excluded.default_duration_sec, updated_at_utc=excluded.updated_at_utc`
+      if (opts.studio && Array.isArray(payload.workflow_projects)) {
+        const wStmt = db.prepare(
+          `INSERT INTO workflow_projects (
+            id, title, story_summary, template_id, aspect_ratio, audio_mode,
+            visual_style_json, scenes_json, references_json, custom_handoff_prompt,
+            current_step, last_package_id, assigned_profile_id, output_media_id, status,
+            created_at_utc, updated_at_utc
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            title=excluded.title, story_summary=excluded.story_summary, visual_style_json=excluded.visual_style_json,
+            scenes_json=excluded.scenes_json, references_json=excluded.references_json, updated_at_utc=excluded.updated_at_utc`
+        )
+        for (const w of payload.workflow_projects as Array<Record<string, unknown>>) {
+          wStmt.run(
+            String(w.id),
+            String(w.title),
+            String(w.story_summary ?? ''),
+            w.template_id === null || w.template_id === undefined ? null : String(w.template_id),
+            String(w.aspect_ratio ?? '16:9'),
+            String(w.audio_mode ?? 'synced_foley'),
+            String(w.visual_style_json),
+            String(w.scenes_json),
+            String(w.references_json ?? '[]'),
+            w.custom_handoff_prompt === null || w.custom_handoff_prompt === undefined ? null : String(w.custom_handoff_prompt),
+            Number(w.current_step ?? 1),
+            w.last_package_id === null || w.last_package_id === undefined ? null : String(w.last_package_id),
+            w.assigned_profile_id === null || w.assigned_profile_id === undefined ? null : String(w.assigned_profile_id),
+            w.output_media_id === null || w.output_media_id === undefined ? null : String(w.output_media_id),
+            String(w.status ?? 'editing'),
+            Number(w.created_at_utc ?? Date.now()),
+            Number(w.updated_at_utc ?? Date.now())
           )
-          for (const p of payload.studio_projects as Array<Record<string, unknown>>) {
-            pStmt.run(
-              String(p.id),
-              String(p.name),
-              String(p.description ?? ''),
-              String(p.default_aspect_ratio ?? '16:9'),
-              Number(p.default_duration_sec ?? 10),
-              Number(p.created_at_utc ?? Date.now()),
-              Number(p.updated_at_utc ?? Date.now())
-            )
-          }
-        }
-        if (Array.isArray(payload.studio_shots)) {
-          const sStmt = db.prepare(
-            `INSERT INTO studio_shots (
-              id, project_id, order_index, title, status, spec_json, compiled_prompt,
-              custom_prompt_override, assigned_profile_id, output_media_id, created_at_utc, updated_at_utc
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET title=excluded.title, status=excluded.status, spec_json=excluded.spec_json,
-              compiled_prompt=excluded.compiled_prompt, custom_prompt_override=excluded.custom_prompt_override, updated_at_utc=excluded.updated_at_utc`
-          )
-          for (const s of payload.studio_shots as Array<Record<string, unknown>>) {
-            sStmt.run(
-              String(s.id),
-              String(s.project_id),
-              Number(s.order_index ?? 0),
-              String(s.title),
-              String(s.status ?? 'draft'),
-              String(s.spec_json),
-              String(s.compiled_prompt),
-              s.custom_prompt_override === undefined || s.custom_prompt_override === null ? null : String(s.custom_prompt_override),
-              s.assigned_profile_id === undefined || s.assigned_profile_id === null ? null : String(s.assigned_profile_id),
-              s.output_media_id === undefined || s.output_media_id === null ? null : String(s.output_media_id),
-              Number(s.created_at_utc ?? Date.now()),
-              Number(s.updated_at_utc ?? Date.now())
-            )
-          }
         }
       }
 

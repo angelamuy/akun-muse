@@ -8,6 +8,7 @@ import { BackupManager } from './core/backup-manager'
 import { SanitizedLogger } from './core/logger'
 import { MediaManager } from './core/media-manager'
 import { MigrationManager } from './core/migration-manager'
+import { PackageBuilder } from './core/package-builder'
 import { ResourceMonitor } from './core/resource-monitor'
 import { AppDatabase } from './db/database'
 import {
@@ -99,6 +100,7 @@ async function bootstrap(): Promise<void> {
   const backups = new BackupManager(db, join(dataRoot, 'backups'))
   const migration = new MigrationManager(db, backups, legacyAppDataDir)
   const media = new MediaManager(db, settings.customMediaDir || join(dataRoot, 'media'))
+  const packages = new PackageBuilder(db, media)
 
   // Stream aman aset Galeri & Referensi ke renderer (mendukung <video> Range / seeking)
   protocol.handle('muse-vault', (request) => {
@@ -123,18 +125,18 @@ async function bootstrap(): Promise<void> {
     onDownloadEnd: (profileId, result) => {
       views?.setDownloadActive(profileId, false)
       if (result.ok && result.tempPath) {
-        const activeShotId = views?.getActiveShot(profileId) ?? null
+        const activeProjectId = views?.getActiveProject(profileId) ?? null
         void media
-          .finalizeDownloadedFile(result.tempPath, result.fileName, profileId, activeShotId, result.expectedSize)
+          .finalizeDownloadedFile(result.tempPath, result.fileName, profileId, activeProjectId, result.expectedSize)
           .then((saved) => {
             if (!saved.ok || !saved.item) return
-            if (activeShotId && saved.item.mediaKind === 'video' && db && !db.isCorrupted()) {
-              db.linkOutputMediaToShot(saved.item.id, activeShotId)
+            if (activeProjectId && saved.item.mediaKind === 'video' && db && !db.isCorrupted()) {
+              db.linkOutputMediaToProject(saved.item.id, activeProjectId)
               views?.setRendering(profileId, false, null)
               if (ctx) {
                 emitUiCommand(ctx, {
                   type: 'toast',
-                  message: `Video “${saved.item.originalName}” tersimpan ke Galeri & otomatis tertaut ke Shot!`,
+                  message: `Video “${saved.item.originalName}” selesai diunduh & tertaut ke proyek!`,
                   tone: 'success'
                 })
                 emitSnapshotChanged(ctx)
@@ -144,7 +146,7 @@ async function bootstrap(): Promise<void> {
             if (ctx) {
               emitUiCommand(ctx, {
                 type: 'toast',
-                message: `Hasil “${saved.item.originalName}” tersimpan ke Galeri & Aset.`,
+                message: `Hasil “${saved.item.originalName}” tersimpan ke Galeri.`,
                 tone: 'success'
               })
               emitSnapshotChanged(ctx)
@@ -266,6 +268,7 @@ async function bootstrap(): Promise<void> {
     resources,
     backups,
     media,
+    packages,
     logger,
     getWindow,
     allowCloseOnce: () => {

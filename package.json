@@ -1,7 +1,7 @@
 {
   "name": "akun-muse",
-  "version": "3.0.0",
-  "description": "Akun Muse — Cinema Studio & multi-account workspace for muse.ai (Windows 10/11)",
+  "version": "3.1.0",
+  "description": "Akun Muse — Guided Video Workflow, ZIP Production Kit & multi-account muse.ai workspace",
   "main": "./out/main/index.js",
   "author": "Akun Muse",
   "license": "MIT",

@@ -1,13 +1,27 @@
 import type { AspectRatio, ProfileIconName, ShotDuration } from './constants'
-import type { ReferenceRole, ShotSpec } from './cinema-catalog'
+import type {
+  ApertureId,
+  AtmosphereTagId,
+  AudioMode,
+  CameraAngleId,
+  CameraRigId,
+  LensFocalId,
+  LightingPresetId,
+  MotionSpeed,
+  ReferenceRole,
+  ShotSizeId
+} from './cinema-catalog'
 
 export type Language = 'id' | 'en'
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type PerformanceMode = 'balanced' | 'eco'
-export type AppScreen = 'studio' | 'muse' | 'vault' | 'accounts'
+export type AppScreen = 'workflow' | 'muse' | 'packages' | 'accounts'
+export type WorkflowStep = 1 | 2 | 3 | 4 | 5
 
 export type AuthState = 'unknown' | 'authenticated' | 'login_required'
-export type ShotStatus = 'draft' | 'in_muse' | 'rendering' | 'done'
+export type ProjectStatus = 'editing' | 'packaged' | 'in_muse' | 'rendering' | 'done'
+export type SceneStage = 'opening' | 'buildup' | 'climax' | 'closing'
+export type SceneTransition = 'clean_cut' | 'match_cut' | 'single_take' | 'whip_pan' | 'dissolve' | 'fade_black'
 export type AssetKind = 'output' | 'reference'
 export type MediaKind = 'image' | 'video' | 'audio' | 'other'
 export type DownloadState = 'not_local' | 'downloading' | 'saved_local' | 'interrupted'
@@ -41,29 +55,72 @@ export interface ProfileRecord {
   sourceLegacyId: string | null
 }
 
-export interface StudioProject {
+export interface VisualStyleSpec {
+  cameraRig: CameraRigId
+  lensFocal: LensFocalId
+  aperture: ApertureId
+  lighting: LightingPresetId
+  atmosphere: AtmosphereTagId[]
+  consistencyRules: string
+  negativeRules: string
+}
+
+export interface ProjectReferenceAsset {
+  mediaId: string
+  role: ReferenceRole
+  note: string
+  applyToAllScenes: boolean
+}
+
+export interface WorkflowScene {
   id: string
-  name: string
-  description: string
-  defaultAspectRatio: AspectRatio
-  defaultDurationSec: ShotDuration
+  stage: SceneStage
+  title: string
+  durationSec: ShotDuration
+  subjectAction: string
+  setting: string
+  cameraMotionId: string
+  motionSpeed: MotionSpeed
+  shotSize: ShotSizeId
+  cameraAngle: CameraAngleId
+  transition: SceneTransition
+  audioDetail: string
+  referenceMediaIds: string[]
+}
+
+export interface WorkflowProject {
+  id: string
+  title: string
+  storySummary: string
+  templateId: string | null
+  aspectRatio: AspectRatio
+  audioMode: AudioMode
+  visualStyle: VisualStyleSpec
+  scenes: WorkflowScene[]
+  references: ProjectReferenceAsset[]
+  customHandoffPrompt: string | null
+  currentStep: WorkflowStep
+  lastPackageId: string | null
+  assignedProfileId: string | null
+  outputMediaId: string | null
+  status: ProjectStatus
   createdAtUtc: number
   updatedAtUtc: number
 }
 
-export interface StudioShot {
+export interface ProductionPackage {
   id: string
   projectId: string
-  orderIndex: number
-  title: string
-  status: ShotStatus
-  spec: ShotSpec
-  compiledPrompt: string
-  customPromptOverride: string | null
-  assignedProfileId: string | null
-  outputMediaId: string | null
+  projectTitle: string
+  folderPath: string
+  zipPath: string
+  zipName: string
+  zipSizeBytes: number
+  sceneCount: number
+  assetCount: number
+  totalDurationSec: number
+  existsOnDisk?: boolean
   createdAtUtc: number
-  updatedAtUtc: number
 }
 
 export interface MediaItem {
@@ -98,7 +155,7 @@ export interface ProfileRuntimeStatus {
   pageState: PageLifecycleState
   keepAwake: boolean
   isRendering: boolean
-  activeShotId: string | null
+  activeProjectId: string | null
   currentUrl: string
   canGoBack: boolean
   canGoForward: boolean
@@ -214,8 +271,8 @@ export interface WorkspaceSnapshot {
   appVersion: string
   settings: AppSettings
   profiles: ProfileRecord[]
-  projects: StudioProject[]
-  shots: StudioShot[]
+  projects: WorkflowProject[]
+  packages: ProductionPackage[]
   media: MediaItem[]
   backups: BackupRecord[]
   runtime: RuntimeMap
@@ -227,7 +284,7 @@ export interface WorkspaceSnapshot {
 export type NavigateAction = 'back' | 'forward' | 'reload' | 'hard-reload' | 'home'
 
 export type UiCommand =
-  | { type: 'navigate'; screen: AppScreen; profileId?: string; shotId?: string }
+  | { type: 'navigate'; screen: AppScreen; profileId?: string; projectId?: string }
   | { type: 'open-profile-modal'; mode: 'create' }
   | { type: 'open-profile-modal'; mode: 'edit'; profileId: string }
   | { type: 'open-delete-profile'; profileId: string }
@@ -243,12 +300,25 @@ export interface OpenProfileResult {
   reason?: string
 }
 
-export interface ResolvedRefInput {
-  mediaId: string
-  fileName: string
-  kind: 'image' | 'video' | 'audio'
-  role: ReferenceRole
-}
+export type WorkflowProjectPatch = Partial<
+  Pick<
+    WorkflowProject,
+    | 'title'
+    | 'storySummary'
+    | 'templateId'
+    | 'aspectRatio'
+    | 'audioMode'
+    | 'visualStyle'
+    | 'scenes'
+    | 'references'
+    | 'customHandoffPrompt'
+    | 'currentStep'
+    | 'lastPackageId'
+    | 'assignedProfileId'
+    | 'outputMediaId'
+    | 'status'
+  >
+>
 
 export interface AkunMuseAPI {
   workspace: {
@@ -269,23 +339,22 @@ export interface AkunMuseAPI {
     clearCacheOnly: (id: string) => Promise<void>
     showContextMenu: (id: string) => Promise<void>
   }
-  studio: {
-    createProject: (input: { name: string; description?: string; defaultAspectRatio?: AspectRatio; defaultDurationSec?: ShotDuration }) => Promise<StudioProject>
-    updateProject: (id: string, patch: Partial<Pick<StudioProject, 'name' | 'description' | 'defaultAspectRatio' | 'defaultDurationSec'>>) => Promise<StudioProject>
+  workflow: {
+    createProject: (input: { title: string; templateId?: string | null }) => Promise<WorkflowProject>
+    updateProject: (id: string, patch: WorkflowProjectPatch) => Promise<WorkflowProject>
+    duplicateProject: (id: string) => Promise<WorkflowProject>
     deleteProject: (id: string) => Promise<void>
-    createShot: (input: { projectId: string; title: string; spec?: ShotSpec }) => Promise<StudioShot>
-    updateShot: (
-      id: string,
-      patch: Partial<Pick<StudioShot, 'title' | 'status' | 'spec' | 'customPromptOverride' | 'assignedProfileId' | 'outputMediaId'>>
-    ) => Promise<StudioShot>
-    duplicateShot: (id: string) => Promise<StudioShot>
-    reorderShot: (shotId: string, direction: 'up' | 'down') => Promise<void>
-    deleteShot: (id: string) => Promise<void>
-    launchShotInMuse: (input: { shotId: string; profileId?: string | null }) => Promise<{ ok: boolean; profileId?: string; reason?: string }>
+    buildZipPackage: (projectId: string) => Promise<{ ok: boolean; pkg?: ProductionPackage; reason?: string }>
+    exportZipCopy: (packageId: string) => Promise<{ ok: boolean; filePath?: string }>
+    revealPackageZip: (packageId: string) => Promise<void>
+    openPackageFolder: (packageId: string) => Promise<void>
+    copyPackageZipPath: (packageId: string) => Promise<string>
+    deletePackage: (packageId: string) => Promise<void>
+    launchPackageInMuse: (input: { projectId: string; profileId?: string | null }) => Promise<{ ok: boolean; profileId?: string; packageId?: string; reason?: string }>
   }
   media: {
     importReferences: (profileId?: string | null) => Promise<{ imported: MediaItem[]; skipped: Array<{ name: string; reason: string }> }>
-    linkToShot: (mediaId: string, shotId: string, asRole: 'output' | ReferenceRole) => Promise<void>
+    attachToProject: (mediaId: string, projectId: string, role: ReferenceRole) => Promise<void>
     delete: (mediaId: string) => Promise<void>
     copyPath: (mediaId: string) => Promise<string>
   }
@@ -295,15 +364,15 @@ export interface AkunMuseAPI {
     exportEncryptedDialog: (opts: { includeMediaIds: string[]; passphrase: string }) => Promise<{ ok: boolean; filePath?: string; message: string }>
   }
   view: {
-    openProfile: (profileId: string, opts?: { targetUrl?: string }) => Promise<OpenProfileResult>
+    openProfile: (profileId: string, opts?: { targetUrl?: string; activeProjectId?: string | null }) => Promise<OpenProfileResult>
     hideActive: () => Promise<void>
     syncBounds: (bounds: ViewBounds | null) => Promise<void>
     setOverlayHidden: (hidden: boolean) => Promise<void>
     navigate: (action: NavigateAction, force?: boolean) => Promise<{ ok: boolean; needsConfirm?: boolean; reasons?: string[] }>
     setZoom: (zoomFactor: number) => Promise<void>
     setKeepAwake: (profileId: string, enabled: boolean) => Promise<void>
-    setRendering: (profileId: string, enabled: boolean, shotId?: string | null) => Promise<void>
-    setActiveShot: (profileId: string, shotId: string | null) => Promise<void>
+    setRendering: (profileId: string, enabled: boolean, projectId?: string | null) => Promise<void>
+    setActiveProject: (profileId: string, projectId: string | null) => Promise<void>
     hibernateAllIdle: () => Promise<number>
   }
   window: {
@@ -332,17 +401,19 @@ export const IPC = {
   profilesDelete: 'profiles:delete',
   profilesClearCacheOnly: 'profiles:clear-cache-only',
   profilesShowContextMenu: 'profiles:show-context-menu',
-  studioCreateProject: 'studio:create-project',
-  studioUpdateProject: 'studio:update-project',
-  studioDeleteProject: 'studio:delete-project',
-  studioCreateShot: 'studio:create-shot',
-  studioUpdateShot: 'studio:update-shot',
-  studioDuplicateShot: 'studio:duplicate-shot',
-  studioReorderShot: 'studio:reorder-shot',
-  studioDeleteShot: 'studio:delete-shot',
-  studioLaunchShot: 'studio:launch-shot',
+  workflowCreateProject: 'workflow:create-project',
+  workflowUpdateProject: 'workflow:update-project',
+  workflowDuplicateProject: 'workflow:duplicate-project',
+  workflowDeleteProject: 'workflow:delete-project',
+  workflowBuildZip: 'workflow:build-zip',
+  workflowExportZipCopy: 'workflow:export-zip-copy',
+  workflowRevealZip: 'workflow:reveal-zip',
+  workflowOpenFolder: 'workflow:open-folder',
+  workflowCopyZipPath: 'workflow:copy-zip-path',
+  workflowDeletePackage: 'workflow:delete-package',
+  workflowLaunchInMuse: 'workflow:launch-in-muse',
   mediaImportReferences: 'media:import-references',
-  mediaLinkToShot: 'media:link-to-shot',
+  mediaAttachToProject: 'media:attach-to-project',
   mediaDelete: 'media:delete',
   mediaCopyPath: 'media:copy-path',
   backupCreateManual: 'backup:create-manual',
@@ -356,7 +427,7 @@ export const IPC = {
   viewSetZoom: 'view:set-zoom',
   viewSetKeepAwake: 'view:set-keep-awake',
   viewSetRendering: 'view:set-rendering',
-  viewSetActiveShot: 'view:set-active-shot',
+  viewSetActiveProject: 'view:set-active-project',
   viewHibernateAllIdle: 'view:hibernate-all-idle',
   windowConfirmExit: 'window:confirm-exit',
   eventSnapshotChanged: 'event:snapshot-changed',

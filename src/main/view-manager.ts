@@ -76,7 +76,7 @@ interface LiveView {
   loading: boolean
   keepAwake: boolean
   isRendering: boolean
-  activeShotId: string | null
+  activeProjectId: string | null
   hasActiveDownload: boolean
   currentUrl: string
   zoomFactor: number
@@ -134,8 +134,8 @@ export class ViewManager {
     return this.activeId
   }
 
-  getActiveShot(profileId: string): string | null {
-    return this.views.get(profileId)?.activeShotId ?? null
+  getActiveProject(profileId: string): string | null {
+    return this.views.get(profileId)?.activeProjectId ?? null
   }
 
   hasView(profileId: string): boolean {
@@ -177,7 +177,7 @@ export class ViewManager {
       pageState,
       keepAwake: lv.keepAwake,
       isRendering: lv.isRendering,
-      activeShotId: lv.activeShotId,
+      activeProjectId: lv.activeProjectId,
       currentUrl: lv.currentUrl,
       canGoBack: lv.canGoBack,
       canGoForward: lv.canGoForward,
@@ -192,7 +192,7 @@ export class ViewManager {
         pageState: 'sleeping',
         keepAwake: false,
         isRendering: false,
-        activeShotId: null,
+        activeProjectId: null,
         currentUrl: '',
         canGoBack: false,
         canGoForward: false,
@@ -219,7 +219,7 @@ export class ViewManager {
     this.deps.onRuntimeUpdate(lv.profileId, this.statusOf(lv))
   }
 
-  openProfile(profile: ProfileRecord, opts?: { targetUrl?: string; activeShotId?: string | null }): OpenProfileResult {
+  openProfile(profile: ProfileRecord, opts?: { targetUrl?: string; activeProjectId?: string | null }): OpenProfileResult {
     const win = this.deps.getWindow()
     if (!win || win.isDestroyed()) return { opened: false, deferred: false, reason: 'Jendela utama tidak tersedia' }
 
@@ -244,8 +244,8 @@ export class ViewManager {
       void lv.view.webContents.loadURL(opts.targetUrl).catch(() => undefined)
     }
 
-    if (opts?.activeShotId !== undefined) {
-      lv.activeShotId = opts.activeShotId
+    if (opts?.activeProjectId !== undefined) {
+      lv.activeProjectId = opts.activeProjectId
     }
 
     this.activeId = profile.id
@@ -352,19 +352,19 @@ export class ViewManager {
     if (!enabled && profileId !== this.activeId) this.hibernateIfSafe(profileId)
   }
 
-  setRendering(profileId: string, enabled: boolean, shotId?: string | null): void {
+  setRendering(profileId: string, enabled: boolean, projectId?: string | null): void {
     const lv = this.views.get(profileId)
     if (!lv) return
     lv.isRendering = enabled
-    if (shotId !== undefined) lv.activeShotId = shotId
+    if (projectId !== undefined) lv.activeProjectId = projectId
     this.emit(lv)
     if (!enabled && profileId !== this.activeId) this.hibernateIfSafe(profileId)
   }
 
-  setActiveShot(profileId: string, shotId: string | null): void {
+  setActiveProject(profileId: string, projectId: string | null): void {
     const lv = this.views.get(profileId)
     if (!lv) return
-    lv.activeShotId = shotId
+    lv.activeProjectId = projectId
     this.emit(lv)
   }
 
@@ -507,7 +507,7 @@ export class ViewManager {
       loading: true,
       keepAwake: false,
       isRendering: false,
-      activeShotId: null,
+      activeProjectId: null,
       hasActiveDownload: false,
       currentUrl: startUrl,
       zoomFactor: initialZoom,
@@ -539,13 +539,13 @@ export class ViewManager {
         this.deps.onShortcut?.({ type: 'open-profile-modal', mode: 'create' })
       } else if (!input.shift && key === '1') {
         event.preventDefault()
-        this.deps.onShortcut?.({ type: 'navigate', screen: 'studio' })
+        this.deps.onShortcut?.({ type: 'navigate', screen: 'workflow' })
       } else if (!input.shift && key === '2') {
         event.preventDefault()
         this.deps.onShortcut?.({ type: 'navigate', screen: 'muse' })
       } else if (!input.shift && key === '3') {
         event.preventDefault()
-        this.deps.onShortcut?.({ type: 'navigate', screen: 'vault' })
+        this.deps.onShortcut?.({ type: 'navigate', screen: 'packages' })
       } else if (!input.shift && key === '4') {
         event.preventDefault()
         this.deps.onShortcut?.({ type: 'navigate', screen: 'accounts' })

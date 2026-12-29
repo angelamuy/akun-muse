@@ -1,19 +1,14 @@
-# Arsitektur Akun Muse v3.0.0 — Cinema Studio (Jalur C)
+# Arsitektur Akun Muse v3.1.0 — Guided Workflow & `.ZIP` Production Kit
 
-## Mengapa Jalur C (Assisted Cinema Studio)?
+## Konsep Utama
+Mengubah studio 1 halaman yang padat menjadi **5 langkah produksi terpandu** yang menghasilkan satu **paket `.ZIP` mandiri** berisi seluruh alur video dari `0%` sampai `100%` beserta file referensinya — sehingga pengguna tinggal menyerahkan 1 file `.ZIP` + 1 pesan instruksi singkat ke akun `muse.ai` mereka.
 
-1. **Memakai akun `muse.ai` yang sudah login** — tanpa biaya API tambahan terpisah.
-2. **Risiko ban minimal** — tidak ada bot otomatis, tidak ada penembakan endpoint internal web, dan tidak ada penyalinan/proxying cookie lintas akun. Pengguna tetap menekan `Ctrl+V` dan mengklik **Generate** sendiri secara normal di halaman resmi `muse.ai`.
-3. **Produktivitas ala Higgsfield** — seluruh kontrol sinematik (20 preset gerakan kamera, kecepatan, framing, angles, 6 kamera film/digital, focal length, aperture, 8 preset pencahayaan, atmosfer, audio native, timeline multi-beat `5–30d`, dan referensi `@Image1`/`@Video1`/`@Audio1`) dikompilasi deterministik menjadi prompt Muse Video 2 yang presisi.
-
-## Komponen Utama
-
-- `src/shared/cinema-catalog.ts` — Katalog preset kamera, lensa, pencahayaan, atmosfer, audio, dan 5 template sinematik siap pakai.
-- `src/shared/cinema-compiler.ts` — Kompilator murni `compileMusePrompt()` + logika ketersediaan & pemilihan akun pintar `pickBestAccountForShot()`.
-- `src/main/db/database.ts` — SQLite WAL (`node:sqlite`, `SCHEMA_VERSION = 2`) dengan migrasi non-destruktif dari skema v1 (mempertahankan seluruh `profiles` & sesi login di `%LOCALAPPDATA%\Akun Muse\v2`).
-- `src/main/index.ts` — Registrasi skema `muse-vault://media/<id>` untuk streaming `<video>` / `<img>` / `<audio>` yang aman di renderer, plus auto-link video hasil unduhan Muse ke shot yang sedang aktif.
-- `src/main/view-manager.ts` — Pool `WebContentsView` dengan perlindungan `isRendering` (akun yang sedang render tetap hidup saat Anda menyiapkan shot berikutnya di akun lain).
-- `src/renderer/src/views/CinemaStudioView.tsx` — Studio 3 kolom (Storyboard, Visual Director Controls, Live Prompt Compiler + Account Launcher).
-- `src/renderer/src/components/StudioAssistDock.tsx` — Panel samping non-overlapping di layar Muse untuk salin prompt 1-klik, salin path referensi, ubah status shot, dan pindah ke akun siap berikutnya.
-- `src/renderer/src/views/MediaVaultView.tsx` — Galeri & brankas aset lokal (`Hasil Muse` & `Referensi`).
-- `src/renderer/src/views/AccountsSystemView.tsx` — Manajemen akun, cooldown cepat, tema, folder Galeri, performa, dan cadangan terenkripsi.
+## Modul Kunci
+- `src/shared/workflow-templates.ts` — 5 template alur cerita 3–4 babak lengkap (`commercial_arc`, `short_film_arc`, `viral_reels_916`, `character_showcase`, `docu_narrative`).
+- `src/shared/workflow-compiler.ts` — `buildProductionKitManifest()` menghasilkan `00-INSTRUKSI-UTAMA-MUSE.md`, `01-STORYBOARD-TIMELINE.json`, `02-PROMPT-PER-ADEGAN.txt`, dan pesan handoff siap kirim, plus `pickBestAccountForProject()`.
+- `src/main/core/zip-builder.ts` — Writer & reader PKZIP standar zero-dependency (UTF-8 flag `0x0800`, CRC32, `DEFLATE` untuk teks, `STORE` untuk media biner).
+- `src/main/core/package-builder.ts` — Merakit folder terstruktur + kompres atomik `.tmp` → `.zip` di `<mediaRoot>/packages/`.
+- `src/main/db/database.ts` — SQLite WAL (`SCHEMA_VERSION = 3`) dengan migrasi non-destruktif dari v1/v2 (menjaga seluruh `profiles` & sesi login di `%LOCALAPPDATA%\Akun Muse\v2`).
+- `src/renderer/src/views/GuidedWorkflowView.tsx` — UI 5 langkah terpandu dengan bottom navigation & preview isi ZIP.
+- `src/renderer/src/components/StudioAssistDock.tsx` — Dock Serah-Terima ZIP 3 langkah di sisi kiri layar `muse.ai`.
+- `src/renderer/src/views/PackagesVaultView.tsx` — Daftar paket `.ZIP` siap kirim dan Galeri video/referensi (`muse-vault://media/<id>`).

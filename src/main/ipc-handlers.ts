@@ -1,18 +1,17 @@
 import { clipboard, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { existsSync } from 'node:fs'
+import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { APP_VERSION } from '../shared/constants'
-import { pickBestAccountForShot } from '../shared/cinema-compiler'
+import { buildProductionKitManifest, pickBestAccountForProject } from '../shared/workflow-compiler'
 import {
   appSettingsPatchSchema,
   boundsSchema,
   createProfileSchema,
-  createProjectSchema,
-  createShotSchema,
   idSchema,
   navigateActionSchema,
   updateProfileSchema,
-  updateProjectSchema,
-  updateShotSchema,
+  workflowProjectPatchSchema,
   zoomSchema
 } from '../shared/schemas'
 import {
@@ -27,10 +26,12 @@ import {
   type UiCommand,
   type WorkspaceSnapshot
 } from '../shared/types'
+import type { ReferenceRole } from '../shared/cinema-catalog'
 import { showProfileContextMenu } from './context-menu'
 import type { BackupManager } from './core/backup-manager'
 import type { SanitizedLogger } from './core/logger'
 import type { MediaManager } from './core/media-manager'
+import type { PackageBuilder } from './core/package-builder'
 import type { ResourceMonitor } from './core/resource-monitor'
 import type { AppDatabase } from './db/database'
 import type { SessionManager } from './session-manager'
@@ -44,6 +45,7 @@ export interface IpcContext {
   resources: ResourceMonitor
   backups: BackupManager
   media: MediaManager
+  packages: PackageBuilder
   logger: SanitizedLogger
   getWindow: () => BrowserWindow | null
   allowCloseOnce: () => void
@@ -119,7 +121,7 @@ function buildSnapshot(ctx: IpcContext): WorkspaceSnapshot {
       },
       profiles: [],
       projects: [],
-      shots: [],
+      packages: [],
       media: [],
       backups: [],
       runtime: {},
@@ -132,8 +134,8 @@ function buildSnapshot(ctx: IpcContext): WorkspaceSnapshot {
     appVersion: APP_VERSION,
     settings: ctx.db.getSettings(),
     profiles: ctx.db.listProfiles(),
-    projects: ctx.db.listProjects(),
-    shots: ctx.db.listShots(),
+    projects: ctx.db.listWorkflowProjects(),
+    packages: ctx.db.listPackages(),
     media: ctx.media.listWithDiskStatus(),
     backups: ctx.db.listBackups(),
     runtime: ctx.views.getAllRuntime(),
@@ -152,10 +154,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     })
   }
 
-  // -------------------------------------------------------------------------
   // Workspace
-  // -------------------------------------------------------------------------
-
   handle(IPC.workspaceGetSnapshot, () => buildSnapshot(ctx))
 
   handle(IPC.workspaceUpdateSettings, (_e, rawPatch) => {
@@ -172,7 +171,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   handle(IPC.workspacePickMediaFolder, async () => {
     const win = ctx.getWindow()
     const picked = await dialog.showOpenDialog(win!, {
-      title: 'Pilih Folder Galeri & Aset Media',
+      title: 'Pilih Folder Galeri & Paket ZIP',
       properties: ['openDirectory', 'createDirectory']
     })
     if (picked.canceled || !picked.filePaths[0]) return null
@@ -194,22 +193,16 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   })
 
   handle<void>(IPC.workspaceRevealFile, (_e, rawMediaId) => {
-    const id = idSchema.parse(rawMediaId)
-    const rec = ctx.db.getMediaById(id)
+    const rec = ctx.db.getMediaById(idSchema.parse(rawMediaId))
     if (!rec) return
     shell.showItemInFolder(ctx.media.resolveFullPath(rec.relativePath))
   })
 
   handle<void>(IPC.workspaceCopyText, (_e, rawText) => {
-    if (typeof rawText === 'string') {
-      clipboard.writeText(rawText)
-    }
+    if (typeof rawText === 'string') clipboard.writeText(rawText)
   })
 
-  // -------------------------------------------------------------------------
   // Profiles
-  // -------------------------------------------------------------------------
-
   handle(IPC.profilesCreate, (_e, rawInput) => {
     const input = createProfileSchema.parse(rawInput)
     const created = ctx.db.createProfileTransactional({
@@ -224,9 +217,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   })
 
   handle(IPC.profilesUpdate, (_e, rawId, rawPatch) => {
-    const id = idSchema.parse(rawId)
-    const patch = updateProfileSchema.parse(rawPatch)
-    const updated = ctx.db.updateProfile(id, patch)
+    const updated = ctx.db.updateProfile(idSchema.parse(rawId), updateProfileSchema.parse(rawPatch))
     emitSnapshotChanged(ctx)
     return updated
   })
@@ -260,7 +251,6 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     ctx.views.destroyView(id)
     await ctx.sessions.clearStorage(id)
     ctx.db.setProfileAuthState(id, 'login_required', { bumpSessionEpoch: true })
-    void ctx.logger.log('profile.logout', { profileId: id })
     emitRuntime(ctx, id, ctx.views.getRuntimeStatus(id))
     emitSnapshotChanged(ctx)
   })
@@ -270,9 +260,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     const opts = (rawOpts as { deleteMedia?: boolean }) ?? {}
     const rt = ctx.views.getRuntimeStatus(id)
     const blockers = rt.protection.reasons.filter((r) => r !== 'Keep Awake aktif')
-    if (blockers.length > 0) {
-      return { ok: false, blockedReasons: blockers }
-    }
+    if (blockers.length > 0) return { ok: false, blockedReasons: blockers }
     ctx.views.destroyView(id)
     if (opts.deleteMedia) {
       const owned = ctx.db.listMedia().filter((m) => m.profileId === id)
@@ -280,15 +268,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     }
     ctx.db.deleteProfileTransactional(id, { deleteMedia: Boolean(opts.deleteMedia) })
     await ctx.sessions.purgePartitionOnDelete(id)
-    void ctx.logger.log('profile.deleted', { profileId: id })
     emitSnapshotChanged(ctx)
     return { ok: true }
   })
 
   handle<void>(IPC.profilesClearCacheOnly, async (_e, rawId) => {
-    const id = idSchema.parse(rawId)
-    await ctx.sessions.clearCacheOnly(id)
-    void ctx.logger.log('profile.cache_cleared', { profileId: id })
+    await ctx.sessions.clearCacheOnly(idSchema.parse(rawId))
   })
 
   handle<void>(IPC.profilesShowContextMenu, (_e, rawId) => {
@@ -299,7 +284,7 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     showProfileContextMenu(ctx.getWindow(), profile, rt, {
       onOpenMuse: () => emitUiCommand(ctx, { type: 'navigate', screen: 'muse', profileId: id }),
       onToggleRendering: () => {
-        ctx.views.setRendering(id, !rt.isRendering, rt.activeShotId)
+        ctx.views.setRendering(id, !rt.isRendering, rt.activeProjectId)
         emitSnapshotChanged(ctx)
       },
       onSetCooldown: (minutes) => {
@@ -326,132 +311,151 @@ export function registerIpcHandlers(ctx: IpcContext): void {
         void ctx.sessions.clearStorage(id).then(() => {
           ctx.db.setProfileAuthState(id, 'login_required', { bumpSessionEpoch: true })
           emitSnapshotChanged(ctx)
-          emitUiCommand(ctx, { type: 'toast', message: `Sesi “${profile.alias}” dikeluarkan.`, tone: 'info' })
         })
       },
       onDelete: () => emitUiCommand(ctx, { type: 'open-delete-profile', profileId: id })
     })
   })
 
-  // -------------------------------------------------------------------------
-  // Cinema Studio Projects & Shots
-  // -------------------------------------------------------------------------
-
-  handle(IPC.studioCreateProject, (_e, rawInput) => {
-    const input = createProjectSchema.parse(rawInput)
-    const proj = ctx.db.createProject(input)
+  // Workflow Projects & ZIP Production Kits
+  handle(IPC.workflowCreateProject, (_e, rawInput) => {
+    const input = rawInput as { title?: string; templateId?: string | null }
+    const proj = ctx.db.createWorkflowProject({
+      title: String(input?.title ?? 'Proyek Video Baru').trim() || 'Proyek Video Baru',
+      templateId: input?.templateId ?? null
+    })
     emitSnapshotChanged(ctx)
     return proj
   })
 
-  handle(IPC.studioUpdateProject, (_e, rawId, rawPatch) => {
+  handle(IPC.workflowUpdateProject, (_e, rawId, rawPatch) => {
     const id = idSchema.parse(rawId)
-    const patch = updateProjectSchema.parse(rawPatch)
-    const proj = ctx.db.updateProject(id, patch)
+    const patch = workflowProjectPatchSchema.parse(rawPatch)
+    const updated = ctx.db.updateWorkflowProject(id, patch as Parameters<AppDatabase['updateWorkflowProject']>[1])
     emitSnapshotChanged(ctx)
-    return proj
+    return updated
   })
 
-  handle<void>(IPC.studioDeleteProject, (_e, rawId) => {
-    ctx.db.deleteProject(idSchema.parse(rawId))
+  handle(IPC.workflowDuplicateProject, (_e, rawId) => {
+    const dup = ctx.db.duplicateWorkflowProject(idSchema.parse(rawId))
     emitSnapshotChanged(ctx)
+    return dup
   })
 
-  handle(IPC.studioCreateShot, (_e, rawInput) => {
-    const input = createShotSchema.parse(rawInput)
-    const shot = ctx.db.createShot(input as Parameters<AppDatabase['createShot']>[0])
-    emitSnapshotChanged(ctx)
-    return shot
-  })
-
-  handle(IPC.studioUpdateShot, (_e, rawId, rawPatch) => {
-    const id = idSchema.parse(rawId)
-    const patch = updateShotSchema.parse(rawPatch)
-    const shot = ctx.db.updateShot(id, patch as Parameters<AppDatabase['updateShot']>[1])
-    emitSnapshotChanged(ctx)
-    return shot
-  })
-
-  handle(IPC.studioDuplicateShot, (_e, rawId) => {
-    const shot = ctx.db.duplicateShot(idSchema.parse(rawId))
-    emitSnapshotChanged(ctx)
-    return shot
-  })
-
-  handle<void>(IPC.studioReorderShot, (_e, rawShotId, rawDir) => {
-    const dir = rawDir === 'up' ? 'up' : 'down'
-    ctx.db.reorderShot(idSchema.parse(rawShotId), dir)
+  handle<void>(IPC.workflowDeleteProject, (_e, rawId) => {
+    ctx.db.deleteWorkflowProject(idSchema.parse(rawId))
     emitSnapshotChanged(ctx)
   })
 
-  handle<void>(IPC.studioDeleteShot, (_e, rawId) => {
-    ctx.db.deleteShot(idSchema.parse(rawId))
+  handle(IPC.workflowBuildZip, async (_e, rawProjectId) => {
+    const res = await ctx.packages.buildForProject(idSchema.parse(rawProjectId))
+    if (res.ok) emitSnapshotChanged(ctx)
+    return res
+  })
+
+  handle(IPC.workflowExportZipCopy, async (_e, rawPackageId) => {
+    const rec = ctx.db.getPackage(idSchema.parse(rawPackageId))
+    if (!rec || !existsSync(rec.zipPath)) return { ok: false }
+    const win = ctx.getWindow()
+    const save = await dialog.showSaveDialog(win!, {
+      title: 'Simpan Salinan Paket ZIP',
+      defaultPath: rec.zipName,
+      filters: [{ name: 'Arsip ZIP', extensions: ['zip'] }]
+    })
+    if (save.canceled || !save.filePath) return { ok: false }
+    await fs.copyFile(rec.zipPath, save.filePath)
+    return { ok: true, filePath: save.filePath }
+  })
+
+  handle<void>(IPC.workflowRevealZip, (_e, rawPackageId) => {
+    const rec = ctx.db.getPackage(idSchema.parse(rawPackageId))
+    if (!rec || !existsSync(rec.zipPath)) return
+    shell.showItemInFolder(rec.zipPath)
+  })
+
+  handle<void>(IPC.workflowOpenFolder, async (_e, rawPackageId) => {
+    const rec = ctx.db.getPackage(idSchema.parse(rawPackageId))
+    if (!rec || !existsSync(rec.folderPath)) return
+    await shell.openPath(rec.folderPath)
+  })
+
+  handle(IPC.workflowCopyZipPath, (_e, rawPackageId) => {
+    const rec = ctx.db.getPackage(idSchema.parse(rawPackageId))
+    if (!rec) throw new Error('Paket ZIP tidak ditemukan.')
+    clipboard.writeText(rec.zipPath)
+    return rec.zipPath
+  })
+
+  handle<void>(IPC.workflowDeletePackage, async (_e, rawPackageId) => {
+    await ctx.packages.deletePackage(idSchema.parse(rawPackageId))
     emitSnapshotChanged(ctx)
   })
 
-  handle(IPC.studioLaunchShot, (_e, rawInput) => {
-    const payload = rawInput as { shotId?: string; profileId?: string | null }
-    const shotId = idSchema.parse(payload.shotId)
-    const shot = ctx.db.getShot(shotId)
-    if (!shot) return { ok: false, reason: 'Shot tidak ditemukan.' }
+  handle(IPC.workflowLaunchInMuse, async (_e, rawInput) => {
+    const payload = rawInput as { projectId?: string; profileId?: string | null }
+    const projectId = idSchema.parse(payload?.projectId)
+    const project = ctx.db.getWorkflowProject(projectId)
+    if (!project) return { ok: false, reason: 'Proyek tidak ditemukan.' }
 
     const profiles = ctx.db.listProfiles()
     if (profiles.length === 0) {
       return { ok: false, reason: 'Tambahkan minimal 1 akun Muse terlebih dahulu.' }
     }
 
+    // Pastikan paket ZIP terbaru tersedia (auto-build jika belum ada atau file hilang)
+    let pkg = project.lastPackageId ? ctx.db.getPackage(project.lastPackageId) : null
+    if (!pkg || !pkg.existsOnDisk) {
+      const built = await ctx.packages.buildForProject(project.id)
+      if (!built.ok || !built.pkg) return { ok: false, reason: built.reason ?? 'Gagal merakit paket ZIP.' }
+      pkg = built.pkg
+    }
+
     const chosen =
       (payload.profileId ? ctx.db.getProfile(payload.profileId) : null) ??
-      pickBestAccountForShot(profiles, ctx.views.getAllRuntime(), shot.assignedProfileId) ??
+      pickBestAccountForProject(profiles, ctx.views.getAllRuntime(), project.assignedProfileId) ??
       profiles[0]
 
-    const finalPrompt = shot.customPromptOverride?.trim() ? shot.customPromptOverride : shot.compiledPrompt
-    clipboard.writeText(finalPrompt)
+    const manifest = buildProductionKitManifest(project, ctx.media.listWithDiskStatus())
+    const handoffPrompt = project.customHandoffPrompt?.trim() || manifest.defaultHandoffPrompt
+    clipboard.writeText(handoffPrompt)
 
-    const openRes = ctx.views.openProfile(chosen, { activeShotId: shot.id })
+    const openRes = ctx.views.openProfile(chosen, { activeProjectId: project.id })
     if (openRes.deferred) {
       return { ok: false, reason: openRes.reason ?? 'RAM terbatas untuk membuka halaman Muse.' }
     }
 
-    ctx.db.updateShot(shot.id, {
+    ctx.db.updateWorkflowProject(project.id, {
       assignedProfileId: chosen.id,
-      status: shot.status === 'done' ? 'done' : 'in_muse'
+      status: project.status === 'done' ? 'done' : 'in_muse',
+      currentStep: 5
     })
     emitSnapshotChanged(ctx)
-    emitUiCommand(ctx, { type: 'navigate', screen: 'muse', profileId: chosen.id, shotId: shot.id })
+    emitUiCommand(ctx, { type: 'navigate', screen: 'muse', profileId: chosen.id, projectId: project.id })
     emitUiCommand(ctx, {
       type: 'toast',
-      message: `Prompt disalin ke clipboard! Tempel (Ctrl+V) di “${chosen.alias}” & klik Generate.`,
+      message: `Instruksi disalin & ZIP siap! Unggah “${pkg.zipName}” lalu tekan Ctrl+V di ${chosen.alias}.`,
       tone: 'success'
     })
-    return { ok: true, profileId: chosen.id }
+    return { ok: true, profileId: chosen.id, packageId: pkg.id }
   })
 
-  // -------------------------------------------------------------------------
   // Media Vault
-  // -------------------------------------------------------------------------
-
   handle(IPC.mediaImportReferences, async (_e, rawProfileId) => {
     const win = ctx.getWindow()
     const picked = await dialog.showOpenDialog(win!, {
-      title: 'Impor Aset Referensi (Gambar / Video / Audio)',
+      title: 'Impor Bahan Referensi (Gambar / Video / Audio)',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Media Sinema', extensions: ['png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'webm', 'mp3', 'wav', 'm4a'] },
+        { name: 'Media Referensi', extensions: ['png', 'jpg', 'jpeg', 'webp', 'mp4', 'mov', 'webm', 'mp3', 'wav', 'm4a'] },
         { name: 'Semua Berkas', extensions: ['*'] }
       ]
     })
-    if (picked.canceled || picked.filePaths.length === 0) {
-      return { imported: [], skipped: [] }
-    }
+    if (picked.canceled || picked.filePaths.length === 0) return { imported: [], skipped: [] }
     const profileId = typeof rawProfileId === 'string' && rawProfileId ? rawProfileId : null
     const imported: MediaItem[] = []
     const skipped: Array<{ name: string; reason: string }> = []
     for (const filePath of picked.filePaths) {
-      const res = await ctx.media.importFileAtomic(filePath, {
-        profileId,
-        assetKind: 'reference'
-      })
+      const res = await ctx.media.importFileAtomic(filePath, { profileId, assetKind: 'reference' })
       if (res.ok && res.item) imported.push(res.item)
       else skipped.push({ name: path.basename(filePath), reason: res.reason ?? 'Dilewati' })
     }
@@ -459,21 +463,17 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     return { imported, skipped }
   })
 
-  handle<void>(IPC.mediaLinkToShot, (_e, rawMediaId, rawShotId, rawRole) => {
+  handle<void>(IPC.mediaAttachToProject, (_e, rawMediaId, rawProjectId, rawRole) => {
     const mediaId = idSchema.parse(rawMediaId)
-    const shotId = idSchema.parse(rawShotId)
-    const shot = ctx.db.getShot(shotId)
-    if (!shot) throw new Error('Shot tidak ditemukan')
-    if (rawRole === 'output') {
-      ctx.db.linkOutputMediaToShot(mediaId, shotId)
-    } else {
-      const role = String(rawRole) as 'character' | 'product' | 'first_frame' | 'style' | 'extend_clip'
-      const exists = shot.spec.references.some((r) => r.mediaId === mediaId)
-      const nextRefs = exists
-        ? shot.spec.references.map((r) => (r.mediaId === mediaId ? { ...r, role } : r))
-        : [...shot.spec.references, { mediaId, role }]
-      ctx.db.updateShot(shotId, { spec: { ...shot.spec, references: nextRefs } })
-    }
+    const projectId = idSchema.parse(rawProjectId)
+    const proj = ctx.db.getWorkflowProject(projectId)
+    if (!proj) throw new Error('Proyek tidak ditemukan')
+    const role = String(rawRole) as ReferenceRole
+    const exists = proj.references.some((r) => r.mediaId === mediaId)
+    const nextRefs = exists
+      ? proj.references.map((r) => (r.mediaId === mediaId ? { ...r, role } : r))
+      : [...proj.references, { mediaId, role, note: '', applyToAllScenes: true }]
+    ctx.db.updateWorkflowProject(projectId, { references: nextRefs })
     emitSnapshotChanged(ctx)
   })
 
@@ -483,18 +483,14 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   })
 
   handle(IPC.mediaCopyPath, (_e, rawId) => {
-    const id = idSchema.parse(rawId)
-    const rec = ctx.db.getMediaById(id)
+    const rec = ctx.db.getMediaById(idSchema.parse(rawId))
     if (!rec) throw new Error('Media tidak ditemukan')
     const full = ctx.media.resolveFullPath(rec.relativePath)
     clipboard.writeText(full)
     return full
   })
 
-  // -------------------------------------------------------------------------
   // Backups
-  // -------------------------------------------------------------------------
-
   handle(IPC.backupCreateManual, async (_e, rawOpts) => {
     const opts = (rawOpts as { includeMediaIds?: string[]; passphrase?: string; label?: string }) ?? {}
     const rec = await ctx.backups.createBackup({
@@ -508,9 +504,8 @@ export function registerIpcHandlers(ctx: IpcContext): void {
   })
 
   handle(IPC.backupRestore, async (_e, rawBackupId, rawOpts) => {
-    const backupId = idSchema.parse(rawBackupId)
     const opts = (rawOpts as { passphrase?: string; profiles?: boolean; studio?: boolean; settings?: boolean }) ?? {}
-    const res = await ctx.backups.restoreFromBackup(backupId, opts)
+    const res = await ctx.backups.restoreFromBackup(idSchema.parse(rawBackupId), opts)
     if (res.ok) emitSnapshotChanged(ctx)
     return res
   })
@@ -532,15 +527,12 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     return { ok: true, filePath: save.filePath, message: 'Cadangan terenkripsi berhasil disimpan.' }
   })
 
-  // -------------------------------------------------------------------------
   // Views & Hibernation
-  // -------------------------------------------------------------------------
-
   handle(IPC.viewOpenProfile, (_e, rawId, rawOpts) => {
     const id = idSchema.parse(rawId)
     const profile = ctx.db.getProfile(id)
     if (!profile) throw new Error('Profil tidak ditemukan')
-    const opts = rawOpts as { targetUrl?: string; activeShotId?: string | null } | undefined
+    const opts = rawOpts as { targetUrl?: string; activeProjectId?: string | null } | undefined
     const res = ctx.views.openProfile(profile, opts)
     if (res.deferred) {
       emitUiCommand(ctx, { type: 'page-deferred', profileId: id, reason: res.reason ?? 'RAM terbatas' })
@@ -585,18 +577,19 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     ctx.views.setKeepAwake(idSchema.parse(rawId), Boolean(enabled))
   })
 
-  handle<void>(IPC.viewSetRendering, (_e, rawId, enabled, rawShotId) => {
+  handle<void>(IPC.viewSetRendering, (_e, rawId, enabled, rawProjectId) => {
     const id = idSchema.parse(rawId)
-    const shotId = typeof rawShotId === 'string' && rawShotId ? rawShotId : rawShotId === null ? null : undefined
-    ctx.views.setRendering(id, Boolean(enabled), shotId)
-    if (shotId && typeof shotId === 'string') {
-      ctx.db.updateShot(shotId, { status: enabled ? 'rendering' : 'in_muse' })
+    const projectId =
+      typeof rawProjectId === 'string' && rawProjectId ? rawProjectId : rawProjectId === null ? null : undefined
+    ctx.views.setRendering(id, Boolean(enabled), projectId)
+    if (projectId && typeof projectId === 'string') {
+      ctx.db.updateWorkflowProject(projectId, { status: enabled ? 'rendering' : 'in_muse' })
     }
     emitSnapshotChanged(ctx)
   })
 
-  handle<void>(IPC.viewSetActiveShot, (_e, rawId, rawShotId) => {
-    ctx.views.setActiveShot(idSchema.parse(rawId), typeof rawShotId === 'string' && rawShotId ? rawShotId : null)
+  handle<void>(IPC.viewSetActiveProject, (_e, rawId, rawProjectId) => {
+    ctx.views.setActiveProject(idSchema.parse(rawId), typeof rawProjectId === 'string' && rawProjectId ? rawProjectId : null)
   })
 
   handle(IPC.viewHibernateAllIdle, () => {
@@ -604,10 +597,6 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     emitSnapshotChanged(ctx)
     return released
   })
-
-  // -------------------------------------------------------------------------
-  // Window Exit Confirmation
-  // -------------------------------------------------------------------------
 
   handle<void>(IPC.windowConfirmExit, (_e, rawAction) => {
     const win = ctx.getWindow()

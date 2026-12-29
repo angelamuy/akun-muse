@@ -11,7 +11,7 @@ import {
   Trash2
 } from 'lucide-react'
 import { COOLDOWN_PRESETS_MINUTES, formatRemainingMs, MAX_PROFILES } from '../../../shared/constants'
-import { computeAccountAvailability } from '../../../shared/cinema-compiler'
+import { computeAccountAvailability } from '../../../shared/workflow-compiler'
 import { useAppStore } from '../store/useAppStore'
 import { ProfileAvatar } from '../components/ProfileIcon'
 
@@ -274,7 +274,7 @@ export function AccountsSystemView(): React.JSX.Element {
             </button>
           </div>
           <p className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-            Akun Muse v{snap.appVersion} · Jalur C (Assisted Cinema Studio) — semua sesi login &amp; profil tetap tersimpan otomatis saat aplikasi diperbarui.
+            Akun Muse v{snap.appVersion} · Guided Workflow &amp; Paket ZIP — semua sesi login &amp; profil tetap tersimpan otomatis saat aplikasi diperbarui.
           </p>
         </section>
       </div>

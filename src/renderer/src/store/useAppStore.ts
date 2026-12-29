@@ -32,7 +32,7 @@ const EMPTY_SNAPSHOT: WorkspaceSnapshot = {
   settings: createDefaultSettings(),
   profiles: [],
   projects: [],
-  shots: [],
+  packages: [],
   media: [],
   backups: [],
   runtime: {},
@@ -72,16 +72,14 @@ interface AppState {
   screen: AppScreen
   selectedProfileId: string | null
   selectedProjectId: string | null
-  selectedShotId: string | null
   modal: ModalState
   toast: ToastState | null
   isDark: boolean
 
   init: () => Promise<void>
   refreshSnapshot: () => Promise<void>
-  navigate: (screen: AppScreen, opts?: { profileId?: string; shotId?: string; targetUrl?: string }) => Promise<void>
+  navigate: (screen: AppScreen, opts?: { profileId?: string; projectId?: string; targetUrl?: string }) => Promise<void>
   setSelectedProject: (projectId: string | null) => void
-  setSelectedShot: (shotId: string | null) => void
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>
   setModal: (modal: ModalState) => void
   showToast: (message: string, tone?: ToastState['tone']) => void
@@ -95,37 +93,29 @@ let unsubs: Array<() => void> = []
 function reconcileSelection(
   snap: WorkspaceSnapshot,
   prevProjectId: string | null,
-  prevShotId: string | null,
   prevProfileId: string | null
-): { projectId: string | null; shotId: string | null; profileId: string | null } {
+): { projectId: string | null; profileId: string | null } {
   const projectId =
     prevProjectId && snap.projects.some((p) => p.id === prevProjectId)
       ? prevProjectId
       : (snap.projects[0]?.id ?? null)
-
-  const projectShots = projectId ? snap.shots.filter((s) => s.projectId === projectId) : []
-  const shotId =
-    prevShotId && projectShots.some((s) => s.id === prevShotId)
-      ? prevShotId
-      : (projectShots[0]?.id ?? null)
 
   const profileId =
     prevProfileId && snap.profiles.some((p) => p.id === prevProfileId)
       ? prevProfileId
       : (snap.profiles[0]?.id ?? null)
 
-  return { projectId, shotId, profileId }
+  return { projectId, profileId }
 }
 
 function handleUiCommand(cmd: UiCommand): void {
   const s = useAppStore.getState()
   switch (cmd.type) {
     case 'navigate':
-      if (cmd.shotId) {
-        const shot = s.snap.shots.find((x) => x.id === cmd.shotId)
-        if (shot) useAppStore.setState({ selectedProjectId: shot.projectId, selectedShotId: shot.id })
+      if (cmd.projectId) {
+        useAppStore.setState({ selectedProjectId: cmd.projectId })
       }
-      void s.navigate(cmd.screen, { profileId: cmd.profileId, shotId: cmd.shotId })
+      void s.navigate(cmd.screen, { profileId: cmd.profileId, projectId: cmd.projectId })
       break
     case 'open-profile-modal':
       s.setModal(
@@ -159,10 +149,9 @@ function handleUiCommand(cmd: UiCommand): void {
 export const useAppStore = create<AppState>((set, get) => ({
   ready: false,
   snap: EMPTY_SNAPSHOT,
-  screen: 'studio',
+  screen: 'workflow',
   selectedProfileId: null,
   selectedProjectId: null,
-  selectedShotId: null,
   modal: null,
   toast: null,
   isDark: true,
@@ -172,12 +161,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     unsubs = []
 
     const snap = await window.akunMuse.workspace.getSnapshot()
-    const sel = reconcileSelection(snap, null, null, null)
+    const sel = reconcileSelection(snap, null, null)
     set({
       snap,
       ready: true,
       selectedProjectId: sel.projectId,
-      selectedShotId: sel.shotId,
       selectedProfileId: sel.profileId
     })
 
@@ -187,10 +175,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }),
       window.akunMuse.events.onRuntimeUpdate(({ profileId, status }: { profileId: string; status: ProfileRuntimeStatus }) => {
         set((st) => ({
-          snap: {
-            ...st.snap,
-            runtime: { ...st.snap.runtime, [profileId]: status }
-          }
+          snap: { ...st.snap, runtime: { ...st.snap.runtime, [profileId]: status } }
         }))
       }),
       window.akunMuse.events.onMetricsUpdate((metrics: ResourceMetrics) => {
@@ -203,11 +188,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshSnapshot: async () => {
     const snap = await window.akunMuse.workspace.getSnapshot()
     set((st) => {
-      const sel = reconcileSelection(snap, st.selectedProjectId, st.selectedShotId, st.selectedProfileId)
+      const sel = reconcileSelection(snap, st.selectedProjectId, st.selectedProfileId)
       return {
         snap,
         selectedProjectId: sel.projectId,
-        selectedShotId: sel.shotId,
         selectedProfileId: sel.profileId
       }
     })
@@ -216,44 +200,26 @@ export const useAppStore = create<AppState>((set, get) => ({
   navigate: async (screen, opts) => {
     const st = get()
     const profileId = opts?.profileId ?? st.selectedProfileId ?? st.snap.profiles[0]?.id ?? null
-
-    if (opts?.shotId) {
-      const shot = st.snap.shots.find((s) => s.id === opts.shotId)
-      if (shot) set({ selectedProjectId: shot.projectId, selectedShotId: shot.id })
-    }
+    const projectId = opts?.projectId ?? st.selectedProjectId
 
     if (screen === 'muse' && profileId) {
-      const res = await window.akunMuse.view.openProfile(profileId, { targetUrl: opts?.targetUrl })
+      const res = await window.akunMuse.view.openProfile(profileId, {
+        targetUrl: opts?.targetUrl,
+        activeProjectId: projectId
+      })
       if (!res.opened && res.deferred) {
         st.showToast(res.reason ?? 'Halaman Muse ditunda karena RAM terbatas.', 'error')
         return
       }
-      set({ screen: 'muse', selectedProfileId: profileId })
+      set({ screen: 'muse', selectedProfileId: profileId, selectedProjectId: projectId })
       return
     }
 
     await window.akunMuse.view.hideActive().catch(() => undefined)
-    set({
-      screen,
-      selectedProfileId: profileId
-    })
+    set({ screen, selectedProfileId: profileId, selectedProjectId: projectId })
   },
 
-  setSelectedProject: (projectId) => {
-    const st = get()
-    const firstShot = projectId ? st.snap.shots.find((s) => s.projectId === projectId) : undefined
-    set({ selectedProjectId: projectId, selectedShotId: firstShot?.id ?? null })
-  },
-
-  setSelectedShot: (shotId) => {
-    const st = get()
-    const shot = shotId ? st.snap.shots.find((s) => s.id === shotId) : undefined
-    if (shot) {
-      set({ selectedProjectId: shot.projectId, selectedShotId: shot.id })
-    } else {
-      set({ selectedShotId: null })
-    }
-  },
+  setSelectedProject: (projectId) => set({ selectedProjectId: projectId }),
 
   updateSettings: async (patch) => {
     const next = await window.akunMuse.workspace.updateSettings(patch)
@@ -268,7 +234,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ toast: { id, message, tone } })
     toastTimer = setTimeout(() => {
       if (get().toast?.id === id) set({ toast: null })
-    }, 3800)
+    }, 4200)
   },
 
   setIsDark: (isDark) => set({ isDark }),

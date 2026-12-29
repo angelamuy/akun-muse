@@ -9,13 +9,13 @@ import {
   type MediaItem,
   type NavigateAction,
   type OpenProfileResult,
+  type ProductionPackage,
   type ProfileRecord,
   type ProfileRuntimeStatus,
   type ProfileUpdatePatch,
   type ResourceMetrics,
-  type StudioProject,
-  type StudioShot,
   type UiCommand,
+  type WorkflowProject,
   type WorkspaceSnapshot
 } from '../shared/types'
 
@@ -52,18 +52,31 @@ const api: AkunMuseAPI = {
     clearCacheOnly: (id: string) => ipcRenderer.invoke(IPC.profilesClearCacheOnly, id) as Promise<void>,
     showContextMenu: (id: string) => ipcRenderer.invoke(IPC.profilesShowContextMenu, id) as Promise<void>
   },
-  studio: {
-    createProject: (input) => ipcRenderer.invoke(IPC.studioCreateProject, input) as Promise<StudioProject>,
-    updateProject: (id, patch) => ipcRenderer.invoke(IPC.studioUpdateProject, id, patch) as Promise<StudioProject>,
-    deleteProject: (id) => ipcRenderer.invoke(IPC.studioDeleteProject, id) as Promise<void>,
-    createShot: (input) => ipcRenderer.invoke(IPC.studioCreateShot, input) as Promise<StudioShot>,
-    updateShot: (id, patch) => ipcRenderer.invoke(IPC.studioUpdateShot, id, patch) as Promise<StudioShot>,
-    duplicateShot: (id) => ipcRenderer.invoke(IPC.studioDuplicateShot, id) as Promise<StudioShot>,
-    reorderShot: (shotId, direction) =>
-      ipcRenderer.invoke(IPC.studioReorderShot, shotId, direction) as Promise<void>,
-    deleteShot: (id) => ipcRenderer.invoke(IPC.studioDeleteShot, id) as Promise<void>,
-    launchShotInMuse: (input) =>
-      ipcRenderer.invoke(IPC.studioLaunchShot, input) as Promise<{ ok: boolean; profileId?: string; reason?: string }>
+  workflow: {
+    createProject: (input) => ipcRenderer.invoke(IPC.workflowCreateProject, input) as Promise<WorkflowProject>,
+    updateProject: (id, patch) =>
+      ipcRenderer.invoke(IPC.workflowUpdateProject, id, patch) as Promise<WorkflowProject>,
+    duplicateProject: (id) => ipcRenderer.invoke(IPC.workflowDuplicateProject, id) as Promise<WorkflowProject>,
+    deleteProject: (id) => ipcRenderer.invoke(IPC.workflowDeleteProject, id) as Promise<void>,
+    buildZipPackage: (projectId) =>
+      ipcRenderer.invoke(IPC.workflowBuildZip, projectId) as Promise<{
+        ok: boolean
+        pkg?: ProductionPackage
+        reason?: string
+      }>,
+    exportZipCopy: (packageId) =>
+      ipcRenderer.invoke(IPC.workflowExportZipCopy, packageId) as Promise<{ ok: boolean; filePath?: string }>,
+    revealPackageZip: (packageId) => ipcRenderer.invoke(IPC.workflowRevealZip, packageId) as Promise<void>,
+    openPackageFolder: (packageId) => ipcRenderer.invoke(IPC.workflowOpenFolder, packageId) as Promise<void>,
+    copyPackageZipPath: (packageId) => ipcRenderer.invoke(IPC.workflowCopyZipPath, packageId) as Promise<string>,
+    deletePackage: (packageId) => ipcRenderer.invoke(IPC.workflowDeletePackage, packageId) as Promise<void>,
+    launchPackageInMuse: (input) =>
+      ipcRenderer.invoke(IPC.workflowLaunchInMuse, input) as Promise<{
+        ok: boolean
+        profileId?: string
+        packageId?: string
+        reason?: string
+      }>
   },
   media: {
     importReferences: (profileId?: string | null) =>
@@ -71,8 +84,8 @@ const api: AkunMuseAPI = {
         imported: MediaItem[]
         skipped: Array<{ name: string; reason: string }>
       }>,
-    linkToShot: (mediaId, shotId, asRole) =>
-      ipcRenderer.invoke(IPC.mediaLinkToShot, mediaId, shotId, asRole) as Promise<void>,
+    attachToProject: (mediaId, projectId, role) =>
+      ipcRenderer.invoke(IPC.mediaAttachToProject, mediaId, projectId, role) as Promise<void>,
     delete: (mediaId: string) => ipcRenderer.invoke(IPC.mediaDelete, mediaId) as Promise<void>,
     copyPath: (mediaId: string) => ipcRenderer.invoke(IPC.mediaCopyPath, mediaId) as Promise<string>
   },
@@ -88,7 +101,7 @@ const api: AkunMuseAPI = {
       }>
   },
   view: {
-    openProfile: (profileId: string, opts?: { targetUrl?: string }) =>
+    openProfile: (profileId: string, opts) =>
       ipcRenderer.invoke(IPC.viewOpenProfile, profileId, opts) as Promise<OpenProfileResult>,
     hideActive: () => ipcRenderer.invoke(IPC.viewHideActive) as Promise<void>,
     syncBounds: (bounds) => ipcRenderer.invoke(IPC.viewSyncBounds, bounds) as Promise<void>,
@@ -102,10 +115,10 @@ const api: AkunMuseAPI = {
     setZoom: (zoomFactor: number) => ipcRenderer.invoke(IPC.viewSetZoom, zoomFactor) as Promise<void>,
     setKeepAwake: (profileId: string, enabled: boolean) =>
       ipcRenderer.invoke(IPC.viewSetKeepAwake, profileId, enabled) as Promise<void>,
-    setRendering: (profileId: string, enabled: boolean, shotId?: string | null) =>
-      ipcRenderer.invoke(IPC.viewSetRendering, profileId, enabled, shotId) as Promise<void>,
-    setActiveShot: (profileId: string, shotId: string | null) =>
-      ipcRenderer.invoke(IPC.viewSetActiveShot, profileId, shotId) as Promise<void>,
+    setRendering: (profileId: string, enabled: boolean, projectId?: string | null) =>
+      ipcRenderer.invoke(IPC.viewSetRendering, profileId, enabled, projectId) as Promise<void>,
+    setActiveProject: (profileId: string, projectId: string | null) =>
+      ipcRenderer.invoke(IPC.viewSetActiveProject, profileId, projectId) as Promise<void>,
     hibernateAllIdle: () => ipcRenderer.invoke(IPC.viewHibernateAllIdle) as Promise<number>
   },
   window: {

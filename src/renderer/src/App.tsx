@@ -17,8 +17,8 @@ import { useShortcuts } from './hooks/useShortcuts'
 import { useViewportSync } from './hooks/useViewportSync'
 import { useAppStore } from './store/useAppStore'
 import { AccountsSystemView } from './views/AccountsSystemView'
-import { CinemaStudioView } from './views/CinemaStudioView'
-import { MediaVaultView } from './views/MediaVaultView'
+import { GuidedWorkflowView } from './views/GuidedWorkflowView'
+import { PackagesVaultView } from './views/PackagesVaultView'
 
 function resolveSystemDark(): boolean {
   return window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -41,7 +41,7 @@ export default function App(): React.JSX.Element {
   useShortcuts()
 
   useEffect(() => {
-    void init().catch((err) => console.error('Gagal memuat Cinema Studio:', err))
+    void init().catch((err) => console.error('Gagal memuat Akun Muse:', err))
   }, [init])
 
   useEffect(() => {
@@ -70,7 +70,7 @@ export default function App(): React.JSX.Element {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ background: 'var(--bg)', color: 'var(--text-muted)' }}>
         <BrandMark size={48} />
-        <span className="text-[13px] font-medium">Memuat Cinema Studio…</span>
+        <span className="text-[13px] font-medium">Memuat Alur Produksi…</span>
       </div>
     )
   }
@@ -119,8 +119,8 @@ export default function App(): React.JSX.Element {
           </div>
         )}
 
-        {screen === 'studio' && <CinemaStudioView />}
-        {screen === 'vault' && <MediaVaultView />}
+        {screen === 'workflow' && <GuidedWorkflowView />}
+        {screen === 'packages' && <PackagesVaultView />}
         {screen === 'accounts' && <AccountsSystemView />}
 
         {isMuseScreen && (

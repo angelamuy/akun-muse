@@ -3,9 +3,9 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
-  Clapperboard,
   Clock,
   Home,
+  Layers,
   Lock,
   Minus,
   PanelLeft,
@@ -14,14 +14,14 @@ import {
   RotateCw
 } from 'lucide-react'
 import { clampZoom, COOLDOWN_PRESETS_MINUTES, TOP_STRIP_HEIGHT, ZOOM_STEPS } from '../../../shared/constants'
-import { pickBestAccountForShot } from '../../../shared/cinema-compiler'
+import { pickBestAccountForProject } from '../../../shared/workflow-compiler'
 import { useAppStore } from '../store/useAppStore'
 import { ProfileAvatar } from './ProfileIcon'
 
 export function TopControlStrip(): React.JSX.Element {
   const snap = useAppStore((s) => s.snap)
   const selectedProfileId = useAppStore((s) => s.selectedProfileId)
-  const selectedShotId = useAppStore((s) => s.selectedShotId)
+  const selectedProjectId = useAppStore((s) => s.selectedProjectId)
   const navigate = useAppStore((s) => s.navigate)
   const updateSettings = useAppStore((s) => s.updateSettings)
   const showToast = useAppStore((s) => s.showToast)
@@ -50,11 +50,13 @@ export function TopControlStrip(): React.JSX.Element {
   const toggleRendering = async (): Promise<void> => {
     if (!profile) return
     const next = !(rt?.isRendering ?? false)
-    await window.akunMuse.view.setRendering(profile.id, next, next ? (rt?.activeShotId ?? selectedShotId) : rt?.activeShotId)
+    await window.akunMuse.view.setRendering(
+      profile.id,
+      next,
+      next ? (rt?.activeProjectId ?? selectedProjectId) : rt?.activeProjectId
+    )
     showToast(
-      next
-        ? `“${profile.alias}” ditandai sedang render (tetap hidup saat pindah akun).`
-        : `Tanda render dimatikan untuk “${profile.alias}”.`,
+      next ? `“${profile.alias}” ditandai sedang dikerjakan (tetap hidup).` : `Tanda render dimatikan.`,
       'info'
     )
   }
@@ -66,14 +68,14 @@ export function TopControlStrip(): React.JSX.Element {
     await window.akunMuse.profiles.setCooldown(
       profile.id,
       until,
-      minutes ? `Limit (${minutes >= 60 ? `${minutes / 60} jam` : `${minutes}m`})` : null
+      minutes ? `Limit (${minutes / 60} jam)` : null
     )
     if (switchToReady && minutes) {
       const others = snap.profiles.filter((p) => p.id !== profile.id)
-      const nextAcc = pickBestAccountForShot(others, snap.runtime, null)
+      const nextAcc = pickBestAccountForProject(others, snap.runtime, null)
       if (nextAcc) {
-        if (selectedShotId) {
-          await window.akunMuse.studio.launchShotInMuse({ shotId: selectedShotId, profileId: nextAcc.id })
+        if (selectedProjectId) {
+          await window.akunMuse.workflow.launchPackageInMuse({ projectId: selectedProjectId, profileId: nextAcc.id })
         } else {
           await navigate('muse', { profileId: nextAcc.id })
         }
@@ -83,15 +85,9 @@ export function TopControlStrip(): React.JSX.Element {
       return
     }
     showToast(
-      minutes ? `“${profile.alias}” ditandai cooldown ${minutes / 60} jam.` : `“${profile.alias}” kembali Siap.`,
+      minutes ? `“${profile.alias}” masuk cooldown ${minutes / 60} jam.` : `“${profile.alias}” kembali Siap.`,
       'success'
     )
-  }
-
-  const markAuthenticated = async (): Promise<void> => {
-    if (!profile) return
-    await window.akunMuse.profiles.setAuthState(profile.id, 'authenticated')
-    showToast(`Status “${profile.alias}” ditandai sudah login`, 'success')
   }
 
   const btn =
@@ -102,7 +98,6 @@ export function TopControlStrip(): React.JSX.Element {
       className="relative z-20 flex shrink-0 items-center gap-1.5 border-b px-2.5"
       style={{ background: 'var(--surface)', borderColor: 'var(--border)', height: TOP_STRIP_HEIGHT }}
     >
-      {/* Toggle Studio Assist Dock */}
       <button
         type="button"
         onClick={() => void updateSettings({ assistDockOpen: !dockOpen })}
@@ -112,20 +107,20 @@ export function TopControlStrip(): React.JSX.Element {
             ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
             : { borderColor: 'var(--border)', color: 'var(--text-muted)' }
         }
-        title="Tampilkan / sembunyikan Dock Studio"
+        title="Tampilkan / sembunyikan Dock Paket ZIP"
       >
         <PanelLeft size={13} />
-        <span className="hidden lg:inline">Dock</span>
+        <span className="hidden lg:inline">Dock ZIP</span>
       </button>
 
       <button
         type="button"
-        onClick={() => void navigate('studio')}
+        onClick={() => void navigate('workflow')}
         className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium hover:bg-[var(--card-hover)]"
         style={{ borderColor: 'var(--border)', color: 'var(--text)' }}
       >
-        <Clapperboard size={13} />
-        <span className="hidden xl:inline">Studio</span>
+        <Layers size={13} />
+        <span className="hidden xl:inline">Alur Produksi</span>
       </button>
 
       <div className="mx-0.5 h-4 w-px" style={{ background: 'var(--border)' }} />
@@ -143,7 +138,6 @@ export function TopControlStrip(): React.JSX.Element {
         <Home size={14} />
       </button>
 
-      {/* Active Account & URL Bar */}
       <div
         className="mx-1 flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full border px-2.5"
         style={{ background: 'var(--sidebar)', borderColor: 'var(--border)' }}
@@ -161,11 +155,10 @@ export function TopControlStrip(): React.JSX.Element {
         </span>
       </div>
 
-      {/* Quick Tandai Login */}
       {profile && profile.authState !== 'authenticated' && (
         <button
           type="button"
-          onClick={() => void markAuthenticated()}
+          onClick={() => void window.akunMuse.profiles.setAuthState(profile.id, 'authenticated')}
           className="flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold"
           style={{ borderColor: 'var(--online)', background: 'var(--online-soft)', color: 'var(--online)' }}
         >
@@ -174,7 +167,6 @@ export function TopControlStrip(): React.JSX.Element {
         </button>
       )}
 
-      {/* Sedang Render (Tahan Hidup) */}
       {profile && (
         <button
           type="button"
@@ -186,14 +178,12 @@ export function TopControlStrip(): React.JSX.Element {
               ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
               : { borderColor: 'var(--border)', color: 'var(--text-muted)' }
           }
-          title="Tandai akun sedang render video agar halaman tidak ditidurkan saat Anda pindah ke akun lain"
         >
           <Radio size={12} className={rt?.isRendering ? 'animate-pulse-dot' : ''} />
-          <span className="hidden lg:inline">{rt?.isRendering ? 'Render Aktif' : 'Tahan Render'}</span>
+          <span className="hidden lg:inline">{rt?.isRendering ? 'Dikerjakan' : 'Tahan Render'}</span>
         </button>
       )}
 
-      {/* Cooldown / Limit Dropdown */}
       {profile && (
         <div className="relative">
           <button
@@ -253,7 +243,6 @@ export function TopControlStrip(): React.JSX.Element {
         </div>
       )}
 
-      {/* Zoom */}
       <div
         className="flex h-7 shrink-0 items-center rounded-full border px-0.5"
         style={{ background: 'var(--sidebar)', borderColor: 'var(--border)' }}

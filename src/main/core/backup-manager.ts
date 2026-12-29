@@ -160,7 +160,7 @@ export class BackupManager {
 
     const payload = JSON.parse(plain) as Record<string, unknown>
     const ver = Number(payload.schemaVersion)
-    if (ver !== 1 && ver !== SCHEMA_VERSION) {
+    if (ver !== 1 && ver !== 2 && ver !== SCHEMA_VERSION) {
       return { ok: false, message: `Versi skema cadangan (${ver}) tidak kompatibel.` }
     }
 

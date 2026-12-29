@@ -1,7 +1,7 @@
 import {
-  Clapperboard,
   Film,
-  Images,
+  FolderArchive,
+  Layers,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -11,7 +11,7 @@ import {
   Zap
 } from 'lucide-react'
 import { formatRemainingMs, MAX_PROFILES, SIDEBAR_COMPACT_WIDTH, SIDEBAR_WIDTH } from '../../../shared/constants'
-import { computeAccountAvailability } from '../../../shared/cinema-compiler'
+import { computeAccountAvailability } from '../../../shared/workflow-compiler'
 import { t } from '../../../shared/i18n'
 import { useAppStore } from '../store/useAppStore'
 import { BrandMark } from './BrandMark'
@@ -33,9 +33,9 @@ export function Sidebar(): React.JSX.Element {
   const nowUtc = Date.now()
 
   const navItems = [
-    { id: 'studio' as const, label: t(lang, 'navStudio'), icon: Clapperboard },
+    { id: 'workflow' as const, label: t(lang, 'navWorkflow'), icon: Layers },
     { id: 'muse' as const, label: t(lang, 'navMuse'), icon: Film },
-    { id: 'vault' as const, label: t(lang, 'navVault'), icon: Images, count: snap.media.length || undefined },
+    { id: 'packages' as const, label: t(lang, 'navPackages'), icon: FolderArchive, count: snap.packages.length || undefined },
     { id: 'accounts' as const, label: t(lang, 'navAccounts'), icon: Users, count: snap.profiles.length || undefined }
   ]
 
@@ -57,7 +57,6 @@ export function Sidebar(): React.JSX.Element {
         width: compact ? SIDEBAR_COMPACT_WIDTH : SIDEBAR_WIDTH
       }}
     >
-      {/* Brand header */}
       <div className={`flex h-12 shrink-0 items-center ${compact ? 'justify-center px-2' : 'justify-between px-3'}`}>
         {!compact && (
           <div className="flex min-w-0 items-center gap-2">
@@ -65,7 +64,7 @@ export function Sidebar(): React.JSX.Element {
             <div className="min-w-0">
               <div className="truncate text-[13.5px] font-bold leading-tight">{t(lang, 'appName')}</div>
               <div className="text-[10px] font-semibold tracking-wide" style={{ color: 'var(--accent)' }}>
-                {t(lang, 'studioTag')} · v3.0
+                {t(lang, 'studioTag')} · v3.1
               </div>
             </div>
           </div>
@@ -74,7 +73,6 @@ export function Sidebar(): React.JSX.Element {
           type="button"
           onClick={() => void updateSettings({ sidebarCompact: !compact })}
           aria-label={compact ? 'Bentangkan sidebar' : 'Lipat sidebar'}
-          title={compact ? 'Bentangkan sidebar' : 'Lipat sidebar'}
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full hover:bg-[var(--card-hover)]"
           style={{ color: 'var(--text-muted)' }}
         >
@@ -82,7 +80,6 @@ export function Sidebar(): React.JSX.Element {
         </button>
       </div>
 
-      {/* Add Account CTA */}
       <div className={compact ? 'flex justify-center px-2 pb-2.5' : 'px-3 pb-2.5'}>
         <button
           type="button"
@@ -98,7 +95,6 @@ export function Sidebar(): React.JSX.Element {
         </button>
       </div>
 
-      {/* Main Nav (4 Focused Screens) */}
       <nav className={`flex flex-col gap-0.5 ${compact ? 'px-2' : 'px-2.5'}`}>
         {navItems.map(({ id, label, icon: Icon, count }) => {
           const active = screen === id
@@ -136,7 +132,6 @@ export function Sidebar(): React.JSX.Element {
         })}
       </nav>
 
-      {/* Account Switcher */}
       <div className="mt-3 flex min-h-0 flex-1 flex-col border-t pt-2.5" style={{ borderColor: 'var(--border)' }}>
         {!compact && (
           <div className="mb-1.5 flex items-center justify-between px-3 text-[10px] font-bold tracking-wider uppercase" style={{ color: 'var(--text-muted)' }}>
@@ -144,7 +139,7 @@ export function Sidebar(): React.JSX.Element {
             <span className="tabular-nums">{snap.profiles.length}/{MAX_PROFILES}</span>
           </div>
         )}
-        <div className={`min-h-0 flex-1 space-y-1 overflow-y-auto ${compact ? 'px-2' : 'px-2'}`}>
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2">
           {snap.profiles.map((p) => {
             const rt = snap.runtime[p.id]
             const avail = computeAccountAvailability(p, rt, nowUtc)
@@ -195,9 +190,7 @@ export function Sidebar(): React.JSX.Element {
                 </div>
                 {!compact && (
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[12px] font-semibold leading-tight" style={{ color: 'var(--text)' }}>
-                      {p.alias}
-                    </div>
+                    <div className="truncate text-[12px] font-semibold leading-tight">{p.alias}</div>
                     <div className="truncate text-[10px] font-medium leading-tight" style={{ color: dotColor }}>
                       {stateLabel}
                       {avail.isLive ? ' · Aktif' : ''}
@@ -207,21 +200,13 @@ export function Sidebar(): React.JSX.Element {
               </button>
             )
           })}
-          {!compact && snap.profiles.length === 0 && (
-            <div className="rounded-xl border border-dashed px-3 py-4 text-center text-[11px]" style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
-              Belum ada akun Muse. Klik <strong>Tambah Akun</strong>.
-            </div>
-          )}
         </div>
       </div>
 
-      {/* Footer Meter & Controls */}
       <div className={`shrink-0 border-t py-2 ${compact ? 'flex flex-col items-center gap-1.5 px-1' : 'px-2.5'}`} style={{ borderColor: 'var(--border)' }}>
         {!compact && (
           <div className="mb-1.5 flex items-center justify-between px-1 text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-            <span>
-              {snap.metrics.livePageCount} hidup · {snap.metrics.appRamMB} MB
-            </span>
+            <span>{snap.metrics.livePageCount} hidup · {snap.metrics.appRamMB} MB</span>
             <span
               className="rounded-full px-1.5 py-0.5 text-[9.5px] font-bold uppercase"
               style={{
@@ -247,7 +232,6 @@ export function Sidebar(): React.JSX.Element {
           <button
             type="button"
             title={isDark ? 'Ganti ke Tema Terang' : 'Ganti ke Tema Gelap'}
-            aria-label="Ganti tema"
             onClick={() => void updateSettings({ theme: isDark ? 'light' : 'dark' })}
             className="flex h-7 w-7 items-center justify-center rounded-lg border hover:bg-[var(--card-hover)]"
             style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}

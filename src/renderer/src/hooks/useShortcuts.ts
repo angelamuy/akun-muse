@@ -21,13 +21,13 @@ export function useShortcuts(): void {
 
       if (!e.shiftKey && key === '1') {
         e.preventDefault()
-        void st.navigate('studio')
+        void st.navigate('workflow')
       } else if (!e.shiftKey && key === '2') {
         e.preventDefault()
         void st.navigate('muse')
       } else if (!e.shiftKey && key === '3') {
         e.preventDefault()
-        void st.navigate('vault')
+        void st.navigate('packages')
       } else if (!e.shiftKey && key === '4') {
         e.preventDefault()
         void st.navigate('accounts')

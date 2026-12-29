@@ -1,56 +1,47 @@
-# Akun Muse v3.0.0 — Cinema Studio Edition
+# Akun Muse v3.1.0 — Guided Video Workflow & `.ZIP` Production Kit
 
-Aplikasi desktop **Windows 10/11 (x64)** yang menggabungkan **Cinema Studio ala Higgsfield** (kontrol kamera, lensa, framing/angles, pencahayaan, atmosfer, timeline multi-beat, audio native, & referensi multimodal `@Image1`/`@Video1`/`@Audio1`) dengan **ruang kerja multi-akun `muse.ai` yang terisolasi dan aman**.
+Aplikasi desktop **Windows 10/11 (x64)** untuk menyusun **alur video lengkap (0% → 100%)** dalam **5 langkah yang tenang dan mudah dipahami**, merakit seluruh instruksi + storyboard + bahan referensi secara otomatis menjadi **folder & arsip `.ZIP`**, lalu menyerahkannya ke akun **`muse.ai`** Anda yang sudah login (`Muse 1`, `Muse 2`, dst.).
 
-> **Jalur C — Assisted Cinema Studio (Aman untuk Akun)**  
-> Seluruh prompt sinematik disusun secara lokal oleh kompilator **Muse Video 2**, disalin otomatis ke clipboard saat Anda klik **Buka & Siapkan di Muse**, dan Anda sendiri yang menekan `Ctrl+V` serta klik **Generate** di halaman resmi `muse.ai`. Tanpa otomasi bot / tanpa pembajakan endpoint internal / tanpa menyalin cookie.
-
----
-
-## Fitur Utama
-
-| Area | Fitur |
-| --- | --- |
-| **Cinema Studio (`Ctrl+1`)** | Antarmuka 3 kolom Obsidian Dark / Crisp Light: **Proyek & Storyboard** (termasuk 5 Template Sinematik 1-klik), **Kontrol Sutradara Visual** (20 preset gerakan kamera, kecepatan, framing, angles, 6 kamera film/digital, lensa, aperture, 8 preset pencahayaan, atmosfer, audio native, timeline multi-beat `5–30 detik`, referensi multimodal `@Tag`), dan **Prompt Compiler Live + Smart Account Launcher**. |
-| **Layar Muse + Dock Studio (`Ctrl+2`)** | Menjalankan halaman resmi `muse.ai` dengan partisi Chromium terisolasi (`persist:profile_<id>`). **Dock Studio** berada di sisi kiri (tidak menimpa halaman Muse) untuk **1-klik Salin Prompt**, **Salin Path / Buka Explorer** referensi, ubah status shot (`Draf` / `Di Muse` / `Render` / `Selesai`), serta tombol **Tahan Render** dan **Akun Limit (Cooldown)**. |
-| **Galeri & Aset (`Ctrl+3`)** | Brankas media lokal dengan streaming aman `muse-vault://media/<id>` (mendukung pemutaran `<video>` / `<img>` / `<audio>`). Video yang diunduh dari layar Muse otomatis masuk ke Galeri dan **tertaut ke shot yang sedang aktif**. |
-| **Akun & Sistem (`Ctrl+4`)** | Kelola hingga **20 akun muse.ai** terisolasi (status `Siap`, `Sedang Render`, `Cooldown`, `Perlu Login`), tombol cooldown cepat (`+1j`, `+3j`, `+6j`), ubah folder Galeri, tema (`Obsidian Gelap` / `Terang` / `Sistem`), Mode Hemat, meter RAM/CPU real-time, serta cadangan otomatis & ekspor terenkripsi AES-256-GCM. |
+> **Jalur C Aman (Tanpa Otomasi Bot / Tanpa Risiko Banned)**  
+> Aplikasi merakit paket `.ZIP` lokal yang rapi dan menyalin pesan instruksi ke clipboard. Anda sendiri yang mengunggah file `.ZIP` dan menekan `Ctrl+V` di halaman resmi `muse.ai`.
 
 ---
 
-## Keamanan & Ketahanan Data
+## Alur Kerja 5 Langkah (`Alur Produksi` — `Ctrl+1`)
 
-- **Pembaruan tanpa kehilangan akun:** Data persisten tetap disimpan di `%LOCALAPPDATA%\Akun Muse\v2` (`deleteAppDataOnUninstall: false`). Migrasi SQLite `SCHEMA_VERSION = 1 → 2` berjalan **non-destruktif** — seluruh akun login sebelumnya (`Muse 1`, `Muse 2`, dst.) dan partisi sesinya tetap utuh.
-- **Proteksi Render di Latar Belakang:** Menandai akun sebagai **Sedang Render** menjaga halaman tetap hidup saat Anda berpindah menyiapkan shot berikutnya di akun lain. Tombol **Tidurkan Idle** melepas semua halaman yang tidak sedang dipakai.
-- **Privasi & Isolasi:** `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, Chrome Reduced UA (`Chrome/<MAJOR>.0.0.0`), kebijakan `WebRTC disable_non_proxied_udp`, dan deteksi login hanya memakai metadata cookie (`name`, `domain`, `httpOnly`) tanpa membaca nilai cookie.
+1. **Konsep & Template:** Pilih salah satu dari **5 template alur cerita lengkap** (*Iklan Produk Komersial*, *Film Pendek Sinematik*, *Reels / TikTok 9:16*, *Showcase Karakter & Fashion*, *Cerita Dokumenter*), lalu isi judul, ringkasan, rasio, dan mode audio.
+2. **Gaya Visual & Kamera:** Atur kamera film/digital, lensa, aperture, pencahayaan, atmosfer, dan aturan konsistensi karakter/produk yang berlaku seragam di seluruh adegan.
+3. **Alur Adegan (0% → 100%):** Edit satu adegan per fokus (Babak `Pembuka / Pengembangan / Klimaks / Penutup`, durasi, transisi, subjek/aksi, latar, gerakan kamera, framing/angle, dan audio/dialog).
+4. **Bahan & Rakit ZIP:** Tambahkan gambar, video, atau audio referensi (`@Asset01`, `@Asset02`, …). Klik **Rakit Folder & Paket ZIP Sekarang** — otomatis membentuk:
+   - `00-INSTRUKSI-UTAMA-MUSE.md` (brief lengkap 0%–100% + tabel referensi + aturan konsistensi)
+   - `01-STORYBOARD-TIMELINE.json` (manifest terstruktur ber-timecode)
+   - `02-PROMPT-PER-ADEGAN.txt` (prompt siap salin per adegan)
+   - `assets/` (seluruh bahan referensi Anda)
+   - `<nama-proyek>-muse-kit.zip` (PKZIP standar UTF-8, zero-dependency, `DEFLATE` teks + `STORE` media)
+5. **Serahkan ke Muse:** Pilih akun Muse yang **Siap**, periksa pesan instruksi, lalu klik **Buka Muse & Serahkan ZIP** — membuka **Layar Muse (`Ctrl+2`)** dengan **Dock Serah-Terima ZIP** di samping untuk **1-klik Salin Path ZIP**, **Tampilkan ZIP (Drag & Drop)**, **Salin Instruksi (`Ctrl+V`)**, **Tahan Hidup**, dan **Pindah ke Akun Siap**.
+
+Menu lain:
+- **Paket & Galeri (`Ctrl+3`):** Kelola semua arsip `.ZIP` siap kirim serta tonton video hasil unduhan Muse (streaming aman via `muse-vault://media/<id>`).
+- **Akun & Sistem (`Ctrl+4`):** Kelola hingga **20 akun terisolasi**, cooldown limit (`+1j`, `+3j`, `+6j`, `Reset Siap`), ubah folder Galeri/ZIP, tema (`Obsidian Gelap` / `Terang` / `Sistem`), Mode Hemat, dan cadangan terenkripsi AES-256-GCM.
 
 ---
 
-## Pintasan Keyboard
+## Ketahanan Data & Keamanan
 
-Pintasan dinonaktifkan ketika Anda mengetik di dalam kolom input/textarea.
-
-| Pintasan | Fungsi |
-| --- | --- |
-| `Ctrl + 1` | Buka **Cinema Studio** |
-| `Ctrl + 2` | Buka **Layar Muse** |
-| `Ctrl + 3` | Buka **Galeri & Aset** |
-| `Ctrl + 4` | Buka **Akun & Sistem** |
-| `Ctrl + N` | Tambah akun muse.ai baru |
-| `Ctrl + PageUp` / `Ctrl + PageDown` | Pindah akun sebelumnya / berikutnya |
+- **Akun tetap utuh saat pembaruan:** Seluruh data persisten tetap berada di `%LOCALAPPDATA%\Akun Muse\v2` (`deleteAppDataOnUninstall: false`). Migrasi SQLite `SCHEMA_VERSION = 1/2 → 3` berjalan non-destruktif sehingga `Muse 1`, `Muse 2`, dan seluruh sesi login tetap utuh.
+- **Zero-dependency PKZIP Engine:** Dibangun murni dengan `node:zlib` bawaan di [src/main/core/zip-builder.ts](src/main/core/zip-builder.ts).
 
 ---
 
 ## Perintah Pengembangan
 
 ```powershell
-npm.cmd install        # pasang dependensi
-npm.cmd run dev        # jalankan mode dev dengan hot reload
-npm.cmd run typecheck  # cek TypeScript (tsc --noEmit)
-npm.cmd run test       # jalankan Vitest (6 file, 23 pengujian)
+npm.cmd run dev        # mode dev hot reload
+npm.cmd run typecheck  # cek TypeScript
+npm.cmd run test       # Vitest (6 file, 22 pengujian)
 npm.cmd run check      # typecheck + test
-npm.cmd run build      # build produksi main/preload/renderer
-npm.cmd run build:win  # typecheck + build + installer NSIS x64 di dist/
+npm.cmd run build      # build produksi
+npm.cmd run build:win  # build + installer NSIS x64 di dist/
 ```
 
-Lihat juga ringkasan arsitektur di [docs/cinema-studio-architecture.md](docs/cinema-studio-architecture.md).
+Lihat detail teknis di [docs/cinema-studio-architecture.md](docs/cinema-studio-architecture.md).
